@@ -1558,6 +1558,58 @@ static Stmt *statement(Parser *p) {
 }
 
 static Stmt *forStmt(Parser *p) {
+  // for-in form: for <ident> in <expr> <statement>, with optional
+  // parentheses around "<ident> in <expr>". Desugars to an indexed
+  // while loop over $for_items(collection) (list/tensor/string
+  // pass through; dictionaries iterate their keys). The index is
+  // incremented before the body runs, so `continue` stays correct.
+  // The loop variable is scoped to the loop body block.
+  bool parenForm = check(p, TOKEN_LEFT_PAREN) &&
+                   peekNext(p).type == TOKEN_IDENTIFIER &&
+                   p->current + 2 < p->count &&
+                   p->tokens[p->current + 2].type == TOKEN_IN;
+  if (parenForm) match(p, 1, TOKEN_LEFT_PAREN);
+  if (check(p, TOKEN_IDENTIFIER) && (parenForm || peekNext(p).type == TOKEN_IN)) {
+    Token varTok = advance(p);
+    char *varName = tokenToString(varTok);
+    int line = varTok.line;
+    consume(p, TOKEN_IN, "Expect 'in' after the loop variable.");
+    Expr *collection = expression(p);
+    if (parenForm) consume(p, TOKEN_RIGHT_PAREN, "Expect ')' after the collection.");
+    Stmt *body = statement(p);
+
+    const char *COLL = "$for_coll";
+    const char *IDX = "$for_index";
+    StmtList *outer = createStmtList();
+    ExprList *itemsArgs = createExprList();
+    appendExpr(itemsArgs, collection);
+    appendStmt(outer, createVarDeclStmt(COLL,
+        createCallExpr(createVariableExpr("$for_items", line, 0), itemsArgs, line, 0),
+        false, false, 0, line, 0));
+    appendStmt(outer, createVarDeclStmt(IDX, createLiteralExpr(NUMBER_VAL(0), line, 0), false, false, 0, line, 0));
+
+    ExprList *lenArgs = createExprList();
+    appendExpr(lenArgs, createVariableExpr(COLL, line, 0));
+    Expr *cond = createBinaryExpr(createVariableExpr(IDX, line, 0), "<",
+        createCallExpr(createVariableExpr("len", line, 0), lenArgs, line, 0), line, 0);
+
+    StmtList *loopBody = createStmtList();
+    appendStmt(loopBody, createVarDeclStmt(varName,
+        createIndexExpr(createVariableExpr(COLL, line, 0),
+                        createVariableExpr(IDX, line, 0), line, 0),
+        false, false, 0, line, 0));
+    appendStmt(loopBody, createExpressionStmt(
+        createAssignExpr(IDX,
+            createBinaryExpr(createVariableExpr(IDX, line, 0), "+",
+                             createLiteralExpr(NUMBER_VAL(1), line, 0), line, 0),
+            line, 0), line, 0));
+    appendStmt(loopBody, body);
+
+    appendStmt(outer, createWhileStmt(cond, createBlockStmt(loopBody, line, 0), line, 0));
+    free(varName);
+    return createBlockStmt(outer, line, 0);
+  }
+
   consume(p, TOKEN_LEFT_PAREN, "Expect '('.");
 
   Stmt *initializer = NULL;
@@ -2230,7 +2282,21 @@ static Expr *call(Parser *p) {
       }
       
       char *nameStr = tokenToString(name);
-      expr = createGetExpr(expr, nameStr, name.line, 0);
+      if (check(p, TOKEN_LEFT_PAREN) && expr->type != EXPR_SUPER) {
+        // Method call: OP_INVOKE dispatches without allocating a
+        // bound method (instances, classes, modules, builtins).
+        advance(p);
+        ExprList *arguments = createExprList();
+        if (!check(p, TOKEN_RIGHT_PAREN)) {
+          do {
+            appendExpr(arguments, expression(p));
+          } while (match(p, 1, TOKEN_COMMA));
+        }
+        consume(p, TOKEN_RIGHT_PAREN, "Expect ')'.");
+        expr = createInvokeExpr(expr, nameStr, arguments, name.line, 0);
+      } else {
+        expr = createGetExpr(expr, nameStr, name.line, 0);
+      }
       free(nameStr);
     } else if (match(p, 1, TOKEN_LEFT_BRACKET)) {
       Expr *index = expression(p);

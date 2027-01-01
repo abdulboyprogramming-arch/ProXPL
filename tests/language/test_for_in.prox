@@ -1,0 +1,130 @@
+// Regression tests for the for-in statement:
+//   for v in collection { ... }
+// Collections: lists and tensors by element, strings by
+// character, dictionaries by key. The loop variable is scoped
+// to the loop; break/continue behave; the collection is
+// evaluated once. Parenthesized `for (v in xs)` also works.
+
+func assertEq(actual, expected, message) {
+    if (actual == expected) {
+        print("PASS: " + message);
+    } else {
+        print("FAIL: " + message + " (got " + to_string(actual) + ", want " + to_string(expected) + ")");
+        exit(1);
+    }
+}
+
+func assertTrue(condition, message) {
+    if (condition) {
+        print("PASS: " + message);
+    } else {
+        print("FAIL: " + message);
+        exit(1);
+    }
+}
+
+func assertListEq(actual, expected, message) {
+    if (to_string(actual) == to_string(expected)) {
+        print("PASS: " + message);
+    } else {
+        print("FAIL: " + message + " (got " + to_string(actual) + ", want " + to_string(expected) + ")");
+        exit(1);
+    }
+}
+
+let total = 0;
+for x in [1, 2, 3] {
+    total = total + x;
+}
+assertEq(total, 6, "tensor literal iteration");
+
+let words = ["z" for q in ""];
+push(words, "a");
+push(words, "b");
+push(words, "c");
+let joined = "";
+for w in words {
+    joined = joined + w;
+}
+assertEq(joined, "abc", "list iteration");
+
+let chars = "";
+for c in "hey" {
+    chars = chars + c;
+}
+assertEq(chars, "hey", "string iteration by character");
+
+let dictTotal = 0;
+let d = {"n": 41};
+for k in d {
+    dictTotal = dictTotal + d[k];
+}
+assertEq(dictTotal, 41, "dictionary iteration by key");
+
+let rangeHits = [v for v in [0 for q in [1]]];
+let collected = [0 for q in [1]];
+let acc = "";
+for n in 5..8 {
+    push(collected, n * 10);
+}
+assertListEq(collected, [0, 50, 60, 70], "range literal as collection");
+
+let parenSum = 0;
+for (y in [4, 5]) {
+    parenSum = parenSum + y;
+}
+assertEq(parenSum, 9, "parenthesized for-in");
+
+let noBrace = 0;
+for z in [1, 2, 3] noBrace = noBrace + z;
+assertEq(noBrace, 6, "single-statement body without braces");
+
+let evens = [0 for q in [1]];
+for e in [1, 2, 3, 4] {
+    if (e % 2 != 0) {
+        continue;
+    }
+    push(evens, e);
+}
+assertListEq(evens, [0, 2, 4], "continue skips but advances");
+
+let firstTwo = [0 for q in [1]];
+for t in [7, 8, 9] {
+    if (t == 9) {
+        break;
+    }
+    push(firstTwo, t);
+}
+assertListEq(firstTwo, [0, 7, 8], "break exits loop");
+
+let nested = [0 for q in [1]];
+for a in [1, 2] {
+    for b in [10, 20] {
+        push(nested, a + b);
+    }
+}
+assertListEq(nested, [0, 11, 21, 12, 22], "nested for-in loops");
+
+let x = 99;
+for x in [1] {
+}
+assertEq(x, 99, "loop variable does not clobber outer");
+
+let emptyCount = 0;
+for q in [] {
+    emptyCount = emptyCount + 1;
+}
+assertEq(emptyCount, 0, "empty collection never runs body");
+
+// Misuse is a catchable runtime error.
+let msg = "";
+try {
+    for n in 42 {
+        print(n);
+    }
+} catch (e) {
+    msg = e;
+}
+assertTrue(msg != "", "for-in over a number errors");
+
+print("All for-in tests passed.");

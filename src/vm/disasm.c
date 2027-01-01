@@ -276,6 +276,17 @@ void disasm_chunk(const Chunk *chunk) {
             case OP_CALL:
                 offset = byte_instruction("OP_CALL", chunk, offset);
                 break;
+            case OP_INVOKE_LONG: {
+                if (offset + 4 >= (size_t)chunk->count) {
+                    printf("%-16s <truncated>\n", "OP_INVOKE_LONG");
+                    offset = (size_t)chunk->count;
+                    break;
+                }
+                offset = constant_long_instruction("OP_INVOKE_LONG", chunk, offset);
+                printf("                %d args\n", chunk->code[offset]);
+                offset++;
+                break;
+            }
             case OP_INVOKE:
             case OP_SUPER_INVOKE: {
                 const char* nm = (instruction == OP_INVOKE) ? "OP_INVOKE" : "OP_SUPER_INVOKE";

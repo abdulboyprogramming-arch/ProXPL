@@ -176,11 +176,85 @@ bool invokeFromClass(struct ObjClass *klass, ObjString *name,
   return callValue(method, argCount, pVM);
 }
 
+// Built-in receiver methods (v1.7.0): strings, lists, dictionaries,
+// and tensors dispatch a small core set to existing global natives
+// with the receiver as the first argument — s.upper(), xs.push(v),
+// d.keys(). Returns true when handled (native executed inline and
+// the stack rewritten to [result]); false when the method name is
+// not a built-in for this receiver (caller reports the error) or
+// the native raised (hadRuntimeError set).
+static bool tryBuiltinMethod(VM* pVM, Value receiver, ObjString* name, int argCount) {
+  const char* m = name->chars;
+  const char* nativeName = NULL;
+  if (strcmp(m, "len") == 0 || strcmp(m, "length") == 0) {
+    nativeName = "len";
+  } else if (IS_STRING(receiver) && strcmp(m, "upper") == 0) {
+    nativeName = "upper";
+  } else if (IS_STRING(receiver) && strcmp(m, "lower") == 0) {
+    nativeName = "lower";
+  } else if (IS_STRING(receiver) && strcmp(m, "trim") == 0) {
+    nativeName = "trim";
+  } else if (IS_LIST(receiver) && strcmp(m, "push") == 0) {
+    nativeName = "push";
+  } else if (IS_LIST(receiver) && strcmp(m, "pop") == 0) {
+    nativeName = "pop";
+  } else if (IS_DICTIONARY(receiver) && strcmp(m, "keys") == 0) {
+    nativeName = "keys";
+  } else if (IS_DICTIONARY(receiver) && strcmp(m, "values") == 0) {
+    nativeName = "values";
+  }
+  if (!nativeName) return false;
+
+  ObjString* nn = copyString(nativeName, (int)strlen(nativeName));
+  Value nv;
+  if (!tableGet(&pVM->globals, nn, &nv) || !IS_NATIVE(nv)) return false;
+
+  pVM->hadRuntimeError = false;
+  Value result = AS_NATIVE(nv)(argCount + 1, pVM->stackTop - argCount - 1);
+  if (pVM->hadRuntimeError) return false;
+  pVM->stackTop -= argCount + 1;
+  push(pVM, result);
+  return true;
+}
+
 bool invoke(ObjString *name, int argCount, VM *pVM) {
   Value receiver = peek(pVM, argCount);
 
+  if (IS_MODULE(receiver)) {
+    ObjModule* module = AS_MODULE(receiver);
+    Value value;
+    if (!tableGet(&module->exports, name, &value)) {
+      runtimeError(pVM, "Undefined property '%s' in module '%s'.", name->chars, module->name->chars);
+      return false;
+    }
+    pVM->stackTop[-argCount - 1] = value;
+    return callValue(value, argCount, pVM);
+  }
+
   if (IS_CLASS(receiver)) {
       return invokeFromClass(AS_CLASS(receiver), name, argCount, pVM);
+  }
+
+  if (IS_STRING(receiver) || IS_LIST(receiver) || IS_DICTIONARY(receiver) || IS_TENSOR(receiver)) {
+    if (tryBuiltinMethod(pVM, receiver, name, argCount)) {
+      return true;
+    }
+    if (pVM->hadRuntimeError) return false;
+    if (IS_DICTIONARY(receiver)) {
+      // Fall back to dict dot-call semantics: d.fn() calls the
+      // closure stored under key "fn" (built-in names above win).
+      ObjDictionary* dict = AS_DICTIONARY(receiver);
+      Value value;
+      if (tableGet(&dict->items, name, &value)) {
+        pVM->stackTop[-argCount - 1] = value;
+        return callValue(value, argCount, pVM);
+      }
+    }
+    const char* tn = IS_STRING(receiver) ? "string"
+                   : IS_LIST(receiver) ? "list"
+                   : IS_DICTIONARY(receiver) ? "dictionary" : "tensor";
+    runtimeError(pVM, "No method '%s' on %s.", name->chars, tn);
+    return false;
   }
 
   if (!IS_INSTANCE(receiver)) {

@@ -57,7 +57,8 @@ typedef enum {
   EXPR_SAFE_INDEX,
   EXPR_SAFE_INVOKE,
   EXPR_COALESCE,
-  EXPR_ARG_COUNT
+  EXPR_ARG_COUNT,
+  EXPR_INVOKE
 } ExprType;
 
 typedef enum {
@@ -175,6 +176,7 @@ typedef struct { Expr *receiver; Expr *message; } ActorRequestExpr;
 typedef struct { Expr *object; char *name; } SafeGetExpr;
 typedef struct { Expr *target; Expr *index; } SafeIndexExpr;
 typedef struct { Expr *object; char *name; ExprList *arguments; } SafeInvokeExpr;
+typedef struct { Expr *object; char *name; ExprList *arguments; } InvokeExpr;
 typedef struct { Expr *left; Expr *right; } CoalesceExpr;
 
 struct Expr {
@@ -202,6 +204,7 @@ struct Expr {
     SafeGetExpr safe_get;
     SafeIndexExpr safe_index;
     SafeInvokeExpr safe_invoke;
+    InvokeExpr invoke;
     CoalesceExpr coalesce;
   } as;
 };
@@ -315,6 +318,7 @@ Expr *createListExpr(ExprList *elements, int line, int column);
 Expr *createSafeGetExpr(Expr *object, const char *name, int line, int column);
 Expr *createSafeIndexExpr(Expr *target, Expr *index, int line, int column);
 Expr *createSafeInvokeExpr(Expr *object, const char *name, ExprList *arguments, int line, int column);
+Expr *createInvokeExpr(Expr *object, const char *name, ExprList *arguments, int line, int column);
 Expr *createCoalesceExpr(Expr *left, Expr *right, int line, int column);
 Expr *createDictionaryExpr(DictPairList *pairs, int line, int column);
 Expr *createTernaryExpr(Expr *cond, Expr *true_br, Expr *false_br, int line, int column);

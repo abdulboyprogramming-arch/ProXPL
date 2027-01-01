@@ -139,6 +139,8 @@ typedef enum {
   OP_IN,
   // Push this frame's supplied-argument count (default params)
   OP_GET_ARG_COUNT,
+  // OP_INVOKE with a 3-byte constant index (name), then arg count
+  OP_INVOKE_LONG,
   OP_HALT = 0xFF
 } OpCode;
 

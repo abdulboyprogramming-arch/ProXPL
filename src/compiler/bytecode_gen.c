@@ -580,6 +580,25 @@ static void genExpr(BytecodeGen* gen, Expr* expr) {
             emitConstOp(gen, OP_GET_PROPERTY, OP_GET_PROPERTY_LONG, nameVal, expr->line);
             break;
         }
+        case EXPR_INVOKE: {
+            genExpr(gen, expr->as.invoke.object);
+            int argCount = 0;
+            if (expr->as.invoke.arguments) {
+                argCount = expr->as.invoke.arguments->count;
+                if (argCount > 255) {
+                    fprintf(stderr, "Error at line %d: Can't have more than 255 arguments.\n", expr->line);
+                    gen->hadError = true;
+                    break;
+                }
+                for (int i = 0; i < argCount; i++) {
+                    genExpr(gen, expr->as.invoke.arguments->items[i]);
+                }
+            }
+            Value nameVal = OBJ_VAL(copyString(expr->as.invoke.name, strlen(expr->as.invoke.name)));
+            emitConstOp(gen, OP_INVOKE, OP_INVOKE_LONG, nameVal, expr->line);
+            emitByte(gen, (uint8_t)argCount, expr->line);
+            break;
+        }
         case EXPR_SET: {
             genExpr(gen, expr->as.set.object); // Object 
             genExpr(gen, expr->as.set.value);  // Value

@@ -605,6 +605,7 @@ static InterpretResult runExImpl(VM* pvm, int targetFrameCount) {
       [OP_LOOP] = &&DO_OP_LOOP,
       [OP_CALL] = &&DO_OP_CALL,
       [OP_INVOKE] = &&DO_OP_INVOKE,
+      [OP_INVOKE_LONG] = &&DO_OP_INVOKE_LONG,
       [OP_SUPER_INVOKE] = &&DO_OP_SUPER_INVOKE,
       [OP_CLOSURE] = &&DO_OP_CLOSURE,
       [OP_CLOSURE_LONG] = &&DO_OP_CLOSURE_LONG,
@@ -2024,6 +2025,19 @@ static InterpretResult runExImpl(VM* pvm, int targetFrameCount) {
   
   CASE_OP(OP_INVOKE) {
       ObjString* method = READ_STRING();
+      int argCount = READ_BYTE();
+      STORE_FRAME();
+      if (!invoke(method, argCount, pvm)) {
+          return INTERPRET_RUNTIME_ERROR;
+      }
+      LOAD_FRAME();
+      DISPATCH();
+  }
+
+  CASE_OP(OP_INVOKE_LONG) {
+      uint32_t idx = (uint32_t)ip[0] | ((uint32_t)ip[1] << 8) | ((uint32_t)ip[2] << 16);
+      ip += 3;
+      ObjString* method = AS_STRING(frame->closure->function->chunk.constants.values[idx]);
       int argCount = READ_BYTE();
       STORE_FRAME();
       if (!invoke(method, argCount, pvm)) {

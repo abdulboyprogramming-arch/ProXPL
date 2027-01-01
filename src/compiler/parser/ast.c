@@ -308,6 +308,14 @@ Expr *createSafeInvokeExpr(Expr *object, const char *name, ExprList *arguments, 
   return expr;
 }
 
+Expr *createInvokeExpr(Expr *object, const char *name, ExprList *arguments, int line, int column) {
+  Expr *expr = allocExpr(EXPR_INVOKE, line, column);
+  expr->as.invoke.object = object;
+  expr->as.invoke.name = name ? strdup(name) : NULL;
+  expr->as.invoke.arguments = arguments;
+  return expr;
+}
+
 Expr *createCoalesceExpr(Expr *left, Expr *right, int line, int column) {
   Expr *expr = allocExpr(EXPR_COALESCE, line, column);
   expr->as.coalesce.left = left;
@@ -809,6 +817,11 @@ void freeExpr(Expr *expr) {
     freeExpr(expr->as.safe_invoke.object);
     free(expr->as.safe_invoke.name);
     freeExprList(expr->as.safe_invoke.arguments);
+    break;
+  case EXPR_INVOKE:
+    freeExpr(expr->as.invoke.object);
+    free(expr->as.invoke.name);
+    freeExprList(expr->as.invoke.arguments);
     break;
   case EXPR_COALESCE:
     freeExpr(expr->as.coalesce.left);

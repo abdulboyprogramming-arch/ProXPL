@@ -1,0 +1,69 @@
+// Regression tests for built-in receiver method syntax:
+//   s.upper()  xs.push(v)  d.keys()  x.len()
+// Strings, lists, dictionaries, and tensors dispatch a core set
+// (len/length, upper, lower, trim, push, pop, keys, values) to
+// the same natives as the global functions, with the receiver as
+// the first argument. Unknown methods are catchable errors.
+// Richer string operations remain in std.lib.str (StringUtils).
+
+func assertEq(actual, expected, message) {
+    if (actual == expected) {
+        print("PASS: " + message);
+    } else {
+        print("FAIL: " + message + " (got " + to_string(actual) + ", want " + to_string(expected) + ")");
+        exit(1);
+    }
+}
+
+func assertTrue(condition, message) {
+    if (condition) {
+        print("PASS: " + message);
+    } else {
+        print("FAIL: " + message);
+        exit(1);
+    }
+}
+
+assertEq("abc".upper(), "ABC", "string upper method");
+assertEq("AbC".lower(), "abc", "string lower method");
+assertEq("  pad  ".trim(), "pad", "string trim method");
+assertEq("hello".len(), 5, "string len method");
+assertEq("hello".length(), 5, "string length alias");
+assertEq(("a" + "bc").upper(), "ABC", "method on computed string");
+
+let xs = [1 for q in [1]];
+xs.push(2);
+xs.push(3);
+assertEq(xs.len(), 3, "list len method");
+assertEq(xs.pop(), 3, "list pop method");
+assertEq(len(xs), 2, "method and builtin len agree");
+
+let d = {"a": 1};
+assertEq(d.len(), 1, "dictionary len method");
+assertEq(d.keys()[0], "a", "dictionary keys method");
+assertEq(d.values()[0], 1, "dictionary values method");
+
+assertEq([1, 2, 3].len(), 3, "tensor literal len method");
+
+// Method results compose with expressions.
+assertEq("ab".upper() + "!", "AB!", "method result in expression");
+assertEq("abc".len() * 2, 6, "method result in arithmetic");
+
+// Unknown methods fail catchably, not silently.
+let msg1 = "";
+try {
+    let z1 = "abc".nope();
+} catch (e) {
+    msg1 = e;
+}
+assertTrue(msg1 != "", "unknown string method errors");
+
+let msg2 = "";
+try {
+    let z2 = (42).len();
+} catch (e) {
+    msg2 = e;
+}
+assertTrue(msg2 != "", "method on a number errors");
+
+print("All method syntax tests passed.");

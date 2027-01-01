@@ -280,6 +280,34 @@ static Value native_keys(int argCount, Value* args) {
     return pop(&vm);
 }
 
+static Value native_values(int argCount, Value* args) {
+    if (argCount < 1 || !IS_DICTIONARY(args[0])) return NIL_VAL;
+    ObjDictionary* dict = AS_DICTIONARY(args[0]);
+    ObjList* list = newList();
+    push(&vm, OBJ_VAL(list));
+    for (int i = 0; i < dict->items.capacity; i++) {
+        Entry* entry = &dict->items.entries[i];
+        if (entry->key != NULL) {
+            appendToList(list, entry->value);
+        }
+    }
+    return pop(&vm);
+}
+
+// Normalizes a for-in collection: dictionaries iterate their keys,
+// lists/tensors/strings pass through for indexed access.
+static Value native_for_items(int argCount, Value* args) {
+    if (argCount < 1) {
+        runtimeError(&vm, "for loop requires a collection.");
+        return NIL_VAL;
+    }
+    Value coll = args[0];
+    if (IS_DICTIONARY(coll)) return native_keys(1, args);
+    if (IS_LIST(coll) || IS_TENSOR(coll) || IS_STRING(coll)) return coll;
+    runtimeError(&vm, "for loop requires a list, dictionary, string, or tensor.");
+    return NIL_VAL;
+}
+
 static ObjModule* create_empty_module(VM* pVM, const char* name) {
     ObjString* nameStr = copyString(name, (int)strlen(name));
     push(pVM, OBJ_VAL(nameStr));
@@ -574,6 +602,9 @@ void registerStdLib(VM* pVM) {
     defineNative(pVM, "clock", native_clock);
     defineNative(pVM, "len", native_len);
     defineNative(pVM, "keys", native_keys);
+    { extern Value native_col_range(int, Value*); defineNative(pVM, "range", native_col_range); }
+    defineNative(pVM, "values", native_values);
+    defineNative(pVM, "$for_items", native_for_items);
     defineNative(pVM, "list_push", native_push);
     defineNative(pVM, "push", native_push); 
     defineNative(pVM, "limit_pop", native_pop); 

@@ -556,6 +556,22 @@ static TypeInfo checkExpr(TypeChecker* checker, Expr* expr) {
             break;
         }
 
+        case EXPR_INVOKE: {
+             // Method invocation: check receiver and arguments for
+             // errors; the result stays permissive (method return
+             // types are not tracked through invoke today).
+             TypeInfo objType = checkExpr(checker, expr->as.invoke.object);
+             freeTypeInfoMembers(objType);
+             if (expr->as.invoke.arguments) {
+                 for (int i = 0; i < expr->as.invoke.arguments->count; i++) {
+                     TypeInfo at = checkExpr(checker, expr->as.invoke.arguments->items[i]);
+                     freeTypeInfoMembers(at);
+                 }
+             }
+             result = createType(TYPE_UNKNOWN);
+             break;
+        }
+
         case EXPR_CALL: {
              TypeInfo callee = checkExpr(checker, expr->as.call.callee);
              ExprList* args = expr->as.call.arguments;

@@ -183,6 +183,23 @@ int disassembleInstruction(Chunk *chunk, int offset) {
   case OP_CALL:          return byteInstruction("OP_CALL", chunk, offset);
   case OP_CALL_SELF:     return byteInstruction("OP_CALL_SELF", chunk, offset);
   case OP_INVOKE:        return invokeInstruction("OP_INVOKE", chunk, offset);
+  case OP_INVOKE_LONG: {
+    if (offset + 4 >= chunk->count) {
+      printf("%-16s <truncated>\n", "OP_INVOKE_LONG");
+      return chunk->count;
+    }
+    int cur = offset + 1;
+    uint32_t constant = (uint32_t)chunk->code[cur] | ((uint32_t)chunk->code[cur + 1] << 8) | ((uint32_t)chunk->code[cur + 2] << 16);
+    cur += 3;
+    printf("%-16s %4u ", "OP_INVOKE_LONG", constant);
+    if (constant < (uint32_t)chunk->constants.count) {
+      printValue(chunk->constants.values[constant]);
+    } else {
+      printf("<invalid>");
+    }
+    printf(" %d args\n", chunk->code[cur]);
+    return cur + 1;
+  }
   case OP_SUPER_INVOKE:  return invokeInstruction("OP_SUPER_INVOKE", chunk, offset);
   case OP_CLOSURE: {
     if (offset + 1 >= chunk->count) {

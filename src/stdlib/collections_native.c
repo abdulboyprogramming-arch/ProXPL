@@ -156,7 +156,7 @@ static Value native_col_zip(int argCount, Value* args) {
 }
 
 // ---------- range(start, stop, step) ----------
-static Value native_col_range(int argCount, Value* args) {
+Value native_col_range(int argCount, Value* args) {
     double start = 0, stop = 0, step = 1;
     if (argCount == 1 && IS_NUMBER(args[0])) {
         stop = AS_NUMBER(args[0]);
