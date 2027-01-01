@@ -657,6 +657,7 @@ static InterpretResult runExImpl(VM* pvm, int targetFrameCount) {
       [OP_JUMP_IF_NIL] = &&DO_OP_JUMP_IF_NIL,
       [OP_JUMP_IF_NOT_NIL] = &&DO_OP_JUMP_IF_NOT_NIL,
       [OP_IN] = &&DO_OP_IN,
+      [OP_GET_ARG_COUNT] = &&DO_OP_GET_ARG_COUNT,
       [OP_CALL_SELF] = &&DO_OP_CALL_SELF,
       [OP_INC_LOCAL] = &&DO_OP_INC_LOCAL,
       [OP_DEC_LOCAL] = &&DO_OP_DEC_LOCAL,
@@ -1825,6 +1826,11 @@ static InterpretResult runExImpl(VM* pvm, int targetFrameCount) {
       PUSH(BOOL_VAL(found));
       DISPATCH();
   }
+
+  CASE_OP(OP_GET_ARG_COUNT) {
+      PUSH(NUMBER_VAL((double)frame->argCount));
+      DISPATCH();
+  }
   
   CASE_OP(OP_LOOP) {
       uint16_t offset = READ_SHORT();
@@ -1835,9 +1841,13 @@ static InterpretResult runExImpl(VM* pvm, int targetFrameCount) {
   CASE_OP(OP_CALL_SELF) {
       int argCount = READ_BYTE();
       ObjClosure* closure = frame->closure;
-      if (argCount != closure->function->arity) {
+      if (argCount < closure->function->minArity || argCount > closure->function->arity) {
           STORE_FRAME();
-          runtimeError(pvm, "Expected %d arguments but got %d.", closure->function->arity, argCount);
+          if (closure->function->minArity == closure->function->arity) {
+              runtimeError(pvm, "Expected %d arguments but got %d.", closure->function->arity, argCount);
+          } else {
+              runtimeError(pvm, "Expected between %d and %d arguments but got %d.", closure->function->minArity, closure->function->arity, argCount);
+          }
           return INTERPRET_RUNTIME_ERROR;
       }
       if (pvm->frameCount == FRAMES_MAX) {
@@ -1846,10 +1856,12 @@ static InterpretResult runExImpl(VM* pvm, int targetFrameCount) {
           return INTERPRET_RUNTIME_ERROR;
       }
       frame->ip = ip;
+      for (int pi = argCount; pi < closure->function->arity; pi++) PUSH(NIL_VAL);
       frame = &pvm->frames[pvm->frameCount++];
       frame->closure = closure;
       frame->ip = closure->function->chunk.code;
-      frame->slots = stackTop - argCount - 1;
+      frame->slots = stackTop - closure->function->arity - 1;
+      frame->argCount = argCount;
       ip = frame->ip;
       DISPATCH();
   }
@@ -1859,9 +1871,13 @@ static InterpretResult runExImpl(VM* pvm, int targetFrameCount) {
       Value callee = stackTop[-argCount - 1];
       if (IS_CLOSURE(callee)) {
           ObjClosure* closure = AS_CLOSURE(callee);
-          if (argCount != closure->function->arity) {
+          if (argCount < closure->function->minArity || argCount > closure->function->arity) {
               STORE_FRAME();
-              runtimeError(pvm, "Expected %d arguments but got %d.", closure->function->arity, argCount);
+              if (closure->function->minArity == closure->function->arity) {
+                  runtimeError(pvm, "Expected %d arguments but got %d.", closure->function->arity, argCount);
+              } else {
+                  runtimeError(pvm, "Expected between %d and %d arguments but got %d.", closure->function->minArity, closure->function->arity, argCount);
+              }
               return INTERPRET_RUNTIME_ERROR;
           }
           if (pvm->frameCount == FRAMES_MAX) {
@@ -1870,10 +1886,12 @@ static InterpretResult runExImpl(VM* pvm, int targetFrameCount) {
               return INTERPRET_RUNTIME_ERROR;
           }
           frame->ip = ip; // Save current IP before frame switch
+          for (int pi = argCount; pi < closure->function->arity; pi++) PUSH(NIL_VAL);
           frame = &pvm->frames[pvm->frameCount++];
           frame->closure = closure;
           frame->ip = closure->function->chunk.code;
-          frame->slots = stackTop - argCount - 1;
+          frame->slots = stackTop - closure->function->arity - 1;
+          frame->argCount = argCount;
           ip = frame->ip; // Load new IP
           DISPATCH();
       } else if (IS_NATIVE(callee)) {
@@ -1905,9 +1923,13 @@ static InterpretResult runExImpl(VM* pvm, int targetFrameCount) {
           DISPATCH();
       } else if (IS_BOUND_METHOD(callee)) {
           ObjBoundMethod* bound = AS_BOUND_METHOD(callee);
-          if (argCount != bound->method->function->arity) {
+          if (argCount < bound->method->function->minArity || argCount > bound->method->function->arity) {
               STORE_FRAME();
-              runtimeError(pvm, "Expected %d arguments but got %d.", bound->method->function->arity, argCount);
+              if (bound->method->function->minArity == bound->method->function->arity) {
+                  runtimeError(pvm, "Expected %d arguments but got %d.", bound->method->function->arity, argCount);
+              } else {
+                  runtimeError(pvm, "Expected between %d and %d arguments but got %d.", bound->method->function->minArity, bound->method->function->arity, argCount);
+              }
               return INTERPRET_RUNTIME_ERROR;
           }
           stackTop[-argCount - 1] = bound->receiver;
@@ -1917,10 +1939,12 @@ static InterpretResult runExImpl(VM* pvm, int targetFrameCount) {
                return INTERPRET_RUNTIME_ERROR;
           }
           frame->ip = ip;
+          for (int pi = argCount; pi < bound->method->function->arity; pi++) PUSH(NIL_VAL);
           frame = &pvm->frames[pvm->frameCount++];
           frame->closure = bound->method;
           frame->ip = bound->method->function->chunk.code;
-          frame->slots = stackTop - argCount - 1;
+          frame->slots = stackTop - bound->method->function->arity - 1;
+          frame->argCount = argCount;
           ip = frame->ip;
           DISPATCH();
       } else if (IS_INTENT(callee)) {
@@ -1966,10 +1990,17 @@ static InterpretResult runExImpl(VM* pvm, int targetFrameCount) {
               return INTERPRET_RUNTIME_ERROR;
           }
           frame->ip = ip;
+          // Anchor slots at the callee slot: patternless handlers
+          // may take fewer arguments than the intent supplies, so
+          // only (arity - argCount) nil pads are due, and the base
+          // is callee position minus pads (not arity-based).
+          int padCount = closure->function->arity > argCount ? closure->function->arity - argCount : 0;
+          for (int pi = 0; pi < padCount; pi++) PUSH(NIL_VAL);
           frame = &pvm->frames[pvm->frameCount++];
           frame->closure = closure;
           frame->ip = closure->function->chunk.code;
-          frame->slots = stackTop - argCount - 1;
+          frame->slots = stackTop - argCount - padCount - 1;
+          frame->argCount = argCount;
           ip = frame->ip;
           DISPATCH();
       } else if (IS_INSTANCE(callee)) {
@@ -2263,6 +2294,7 @@ static InterpretResult runExImpl(VM* pvm, int targetFrameCount) {
           moduleFrame->closure = closure;
           moduleFrame->ip = function->chunk.code;
           moduleFrame->slots = pvm->stackTop - 1;
+          moduleFrame->argCount = 0;
           
           const char* prevSource = pvm->source;
           pvm->source = source;
@@ -2442,6 +2474,7 @@ static InterpretResult runExImpl(VM* pvm, int targetFrameCount) {
           moduleFrame->closure = closure;
           moduleFrame->ip = function->chunk.code;
           moduleFrame->slots = pvm->stackTop - 1;
+          moduleFrame->argCount = 0;
           
           const char* prevSource = pvm->source;
           pvm->source = source;
@@ -3269,6 +3302,7 @@ InterpretResult interpretAST(VM* pvm, StmtList* statements) {
   frame->closure = closure;
   frame->ip = function->chunk.code;
   frame->slots = pvm->stack;
+  frame->argCount = 0;
 
   // printf("DEBUG: Starting execution...\n");
   InterpretResult result = runEx(pvm, 0);
@@ -3295,6 +3329,7 @@ InterpretResult interpret(VM* pvm, const char* source) {
   frame->closure = closure;
   frame->ip = function->chunk.code;
   frame->slots = pvm->stack;
+  frame->argCount = 0;
 
   InterpretResult result = runEx(pvm, 0);
 
@@ -3337,6 +3372,7 @@ InterpretResult interpretChunk(VM* pvm, Chunk* chunk) {
     frame->closure = closure;
     frame->ip = function->chunk.code;
     frame->slots = pvm->stack;
+  frame->argCount = 0;
     
     // Disable GC during raw chunk execution to prevent freeing transient objects
     size_t oldNextGC = pvm->nextGC;

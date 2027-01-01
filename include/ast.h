@@ -34,6 +34,7 @@ struct TypeInfo {
     int paramCount;
     bool isTainted; 
     struct StmtList* methods;
+    int minParamCount; /* paramCount minus trailing defaulted params; appended last so positional initializers stay valid */
 };
 
 // --- Node Types ---
@@ -55,7 +56,8 @@ typedef enum {
   EXPR_SAFE_GET,
   EXPR_SAFE_INDEX,
   EXPR_SAFE_INVOKE,
-  EXPR_COALESCE
+  EXPR_COALESCE,
+  EXPR_ARG_COUNT
 } ExprType;
 
 typedef enum {
@@ -160,7 +162,7 @@ typedef struct { Expr *target; Expr *index; Expr *value; } SetIndexExpr;
 typedef struct { ExprList *elements; } ListExpr;
 typedef struct { DictPairList *pairs; } DictionaryExpr;
 typedef struct { Expr *condition; Expr *true_branch; Expr *false_branch; } TernaryExpr;
-typedef struct { StringList *params; StmtList *body; } LambdaExpr;
+typedef struct { StringList *params; StmtList *body; ExprList *paramDefaults; } LambdaExpr;
 typedef struct { Expr *expression; } AwaitExpr;
 typedef struct { int dummy; } ThisExpr;
 typedef struct { char *method; } SuperExpr; 
@@ -207,7 +209,7 @@ struct Expr {
 // --- Statement Data Structures ---
 typedef struct { Expr *expression; } ExpressionStmt;
 typedef struct { char *name; Expr *initializer; TypeInfo type; bool is_const; bool isTemporal; int ttl; bool isStatic; } VarDeclStmt;
-typedef struct { char *name; StringList *params; StmtList *body; TypeInfo returnType; bool isAsync; AccessLevel access; bool isStatic; bool isAbstract; Expr *contextCondition; StringList *genericParams; StringList *genericBounds; StringList *paramTypes; } FuncDeclStmt;
+typedef struct { char *name; StringList *params; StmtList *body; TypeInfo returnType; bool isAsync; AccessLevel access; bool isStatic; bool isAbstract; Expr *contextCondition; StringList *genericParams; StringList *genericBounds; StringList *paramTypes; ExprList *paramDefaults; } FuncDeclStmt;
 typedef struct { char *name; Expr *superclass; StringList *interfaces; StmtList *methods; StringList *genericParams; StringList *genericBounds; } ClassDeclStmt;
 typedef struct { char *name; StmtList *methods; } InterfaceDeclStmt;
 typedef struct { StringList *modules; } UseDeclStmt;
@@ -317,6 +319,7 @@ Expr *createCoalesceExpr(Expr *left, Expr *right, int line, int column);
 Expr *createDictionaryExpr(DictPairList *pairs, int line, int column);
 Expr *createTernaryExpr(Expr *cond, Expr *true_br, Expr *false_br, int line, int column);
 Expr *createLambdaExpr(StringList *params, StmtList *body, int line, int column);
+Expr *createArgCountExpr(int line, int column);
 Expr *createAwaitExpr(Expr *expression, int line, int column);
 Expr *createThisExpr(int line, int column);
 Expr *createSuperExpr(const char *method, int line, int column);
@@ -382,6 +385,7 @@ void appendExpr(ExprList *list, Expr *expr);
 // ...
 Expr *createSanitizeExpr(Expr *value, int line, int column); // Added prototype
 Expr *createLambdaExpr(StringList *params, StmtList *body, int line, int column);
+Expr *createArgCountExpr(int line, int column);
 
 void freeExprList(ExprList *list);
 StmtList *createStmtList();

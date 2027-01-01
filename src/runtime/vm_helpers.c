@@ -91,9 +91,14 @@ bool bindMethod(struct ObjClass *klass, ObjString *name, VM *pVM) {
 }
 
 bool call(ObjClosure *closure, int argCount, VM *pVM) {
-  if (argCount != closure->function->arity) {
-    runtimeError(pVM, "Expected %d arguments but got %d.",
-                 closure->function->arity, argCount);
+  if (argCount < closure->function->minArity || argCount > closure->function->arity) {
+    if (closure->function->minArity == closure->function->arity) {
+      runtimeError(pVM, "Expected %d arguments but got %d.",
+                   closure->function->arity, argCount);
+    } else {
+      runtimeError(pVM, "Expected between %d and %d arguments but got %d.",
+                   closure->function->minArity, closure->function->arity, argCount);
+    }
     return false;
   }
 
@@ -104,10 +109,14 @@ bool call(ObjClosure *closure, int argCount, VM *pVM) {
 
   if (pVM->metrics.profileMode) pVM->metrics.functionCalls++;
 
+  for (int pi = argCount; pi < closure->function->arity; pi++) {
+    push(pVM, NIL_VAL);
+  }
   CallFrame *frame = &pVM->frames[pVM->frameCount++];
   frame->closure = closure;
   frame->ip = closure->function->chunk.code;
-  frame->slots = pVM->stackTop - argCount - 1;
+  frame->slots = pVM->stackTop - closure->function->arity - 1;
+  frame->argCount = argCount;
   return true;
 }
 

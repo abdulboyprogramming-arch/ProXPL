@@ -387,6 +387,9 @@ static void genExpr(BytecodeGen* gen, Expr* expr) {
     if (expr == NULL || gen->hadError) return;
 
     switch (expr->type) {
+        case EXPR_ARG_COUNT:
+            writeChunk(gen->chunk, OP_GET_ARG_COUNT, expr->line);
+            break;
         case EXPR_LITERAL: {
              if (IS_NIL(expr->as.literal.value)) {
                  writeChunk(gen->chunk, OP_NIL, expr->line);
@@ -819,6 +822,14 @@ static void genExpr(BytecodeGen* gen, Expr* expr) {
                     funcCompiler.function->arity++;
                     addLocal(gen, expr->as.lambda.params->items[i]);
                 }
+                funcCompiler.function->minArity = funcCompiler.function->arity;
+                if (expr->as.lambda.paramDefaults) {
+                    for (int i = 0; i < expr->as.lambda.paramDefaults->count; i++) {
+                        if (expr->as.lambda.paramDefaults->items[i] != NULL) {
+                            funcCompiler.function->minArity--;
+                        }
+                    }
+                }
             }
             if (expr->as.lambda.body) {
                  for (int i=0; i < expr->as.lambda.body->count; i++) {
@@ -1002,6 +1013,14 @@ static void genFunctionWithRole(BytecodeGen* gen, Stmt* stmt, bool defineVar, bo
              }
              funcCompiler.function->arity++;
              addLocal(gen, params->items[i]);
+         }
+         funcCompiler.function->minArity = funcCompiler.function->arity;
+         if (stmt->as.func_decl.paramDefaults) {
+             for (int i = 0; i < stmt->as.func_decl.paramDefaults->count; i++) {
+                 if (stmt->as.func_decl.paramDefaults->items[i] != NULL) {
+                     funcCompiler.function->minArity--;
+                 }
+             }
          }
     }
 
@@ -1818,6 +1837,7 @@ static void genStmt(BytecodeGen* gen, Stmt* stmt) {
                         addLocal(gen, "");
                     }
                 }
+                funcCompiler.function->minArity = funcCompiler.function->arity;
             }
             
             if (stmt->as.resolver_decl.body) {

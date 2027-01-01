@@ -34,6 +34,7 @@ static Obj *allocateObject(size_t size, ObjType type) {
 ObjFunction *newFunction(void) {
   ObjFunction *function = ALLOCATE_OBJ(ObjFunction, OBJ_FUNCTION);
   function->arity = 0;
+  function->minArity = 0;
   function->upvalueCount = 0;
   function->name = NULL;
   function->access = ACCESS_PUBLIC;

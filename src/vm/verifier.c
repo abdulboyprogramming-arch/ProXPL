@@ -403,6 +403,10 @@ static int decodeInstruction(Verifier* v, int ip) {
             v->minRequired[ip] = 2; /* [item, container] -> [bool] */
             v->netDelta[ip] = -1;
             return 1;
+        case OP_GET_ARG_COUNT:
+            v->minRequired[ip] = 0;
+            v->netDelta[ip] = 1;
+            return 1;
         case OP_LOOP: {
             NEED(3);
             v->jumpTarget[ip] = ip + 3 - SHORT_JUMP();

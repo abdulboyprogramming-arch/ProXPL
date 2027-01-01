@@ -1,0 +1,113 @@
+// Regression tests for default parameter values:
+//   func greet(name, punct = "!") { ... }
+// Defaults are trailing, evaluated per call only when the
+// argument is omitted, and may reference earlier parameters.
+// Too few / too many arguments stay catchable runtime errors.
+
+func assertEq(actual, expected, message) {
+    if (actual == expected) {
+        print("PASS: " + message);
+    } else {
+        print("FAIL: " + message + " (got " + to_string(actual) + ", want " + to_string(expected) + ")");
+        exit(1);
+    }
+}
+
+func assertTrue(condition, message) {
+    if (condition) {
+        print("PASS: " + message);
+    } else {
+        print("FAIL: " + message);
+        exit(1);
+    }
+}
+
+func greet(name, punct = "!") {
+    return "hi " + name + punct;
+}
+
+assertEq(greet("bo"), "hi bo!", "default used when omitted");
+assertEq(greet("bo", "?"), "hi bo?", "default overridden when supplied");
+
+func add(a, b = 10, c = 100) {
+    return a + b + c;
+}
+
+assertEq(add(1), 111, "all defaults");
+assertEq(add(1, 2), 103, "trailing default only");
+assertEq(add(1, 2, 3), 6, "all supplied");
+assertEq(add(0, 0, 0), 0, "explicit falsy values beat defaults");
+
+func withPrev(x, y = x + 1) {
+    return y;
+}
+
+assertEq(withPrev(5), 6, "default referencing earlier parameter");
+assertEq(withPrev(5, 9), 9, "supplied value wins over referencing default");
+
+// Defaults evaluate per call: a mutable default is fresh.
+func fresh(acc = []) {
+    push(acc, 1);
+    return len(acc);
+}
+
+assertEq(fresh(), 1, "fresh list default first call");
+assertEq(fresh(), 1, "fresh list default second call");
+
+// Lambdas support defaults too.
+let mul = func(n, factor = 3) { return n * factor; };
+assertEq(mul(4), 12, "lambda default");
+assertEq(mul(4, 2), 8, "lambda supplied");
+
+// Methods and constructors.
+class Box {
+    init(v = 7) {
+        this.v = v;
+    }
+    get(scale = 2) {
+        return this.v * scale;
+    }
+}
+
+let b1 = new Box();
+assertEq(b1.v, 7, "constructor default");
+let b2 = new Box(3);
+assertEq(b2.v, 3, "constructor supplied");
+assertEq(b2.get(), 6, "method default");
+assertEq(b2.get(10), 30, "method supplied");
+
+// Closures capture defaulted parameters normally.
+func makeAdder(base = 100) {
+    return func(x) { return base + x; };
+}
+
+let add100 = makeAdder();
+assertEq(add100(1), 101, "closure over defaulted parameter");
+let add5 = makeAdder(5);
+assertEq(add5(1), 6, "closure over supplied parameter");
+
+// Arity errors remain catchable.
+let msg1 = "";
+try {
+    let z1 = greet();
+} catch (e) {
+    msg1 = e;
+}
+assertTrue(msg1 != "", "too few arguments errors");
+
+let msg2 = "";
+try {
+    let z2 = greet("a", "b", "c");
+} catch (e) {
+    msg2 = e;
+}
+assertTrue(msg2 != "", "too many arguments errors");
+
+// Functions without defaults keep exact-arity behavior.
+func pair(a, b) {
+    return a - b;
+}
+
+assertEq(pair(10, 4), 6, "exact arity still works");
+
+print("All default parameter tests passed.");

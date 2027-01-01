@@ -338,6 +338,10 @@ Expr *createLambdaExpr(StringList *params, StmtList *body, int line,
   return expr;
 }
 
+Expr *createArgCountExpr(int line, int column) {
+  return allocExpr(EXPR_ARG_COUNT, line, column);
+}
+
 Expr *createAwaitExpr(Expr *expression, int line, int column) {
   Expr *expr = allocExpr(EXPR_AWAIT, line, column);
   expr->as.await_expr.expression = expression;
@@ -821,6 +825,7 @@ void freeExpr(Expr *expr) {
   case EXPR_LAMBDA:
     freeStringList(expr->as.lambda.params);
     freeStmtList(expr->as.lambda.body);
+    freeExprList(expr->as.lambda.paramDefaults);
     break;
   case EXPR_AWAIT:
     freeExpr(expr->as.await_expr.expression);
@@ -900,6 +905,7 @@ void freeStmt(Stmt *stmt) {
     free(stmt->as.func_decl.name);
     if (stmt->as.func_decl.params) freeStringList(stmt->as.func_decl.params);
     if (stmt->as.func_decl.paramTypes) freeStringList(stmt->as.func_decl.paramTypes);
+    freeExprList(stmt->as.func_decl.paramDefaults);
     if (stmt->as.func_decl.body) freeStmtList(stmt->as.func_decl.body);
     if (stmt->as.func_decl.contextCondition) freeExpr(stmt->as.func_decl.contextCondition);
     if (stmt->as.func_decl.genericParams) freeStringList(stmt->as.func_decl.genericParams);

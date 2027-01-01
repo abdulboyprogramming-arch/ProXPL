@@ -588,7 +588,7 @@ static TypeInfo checkExpr(TypeChecker* checker, Expr* expr) {
                  // parameter list, so constructor calls are only
                  // arity-checked when a signature exists.
                  if (callee.paramTypes) {
-                     if (argCount != callee.paramCount) {
+                     if (argCount < callee.minParamCount || argCount > callee.paramCount) {
                          error(checker, expr->line, "Wrong number of arguments in call.");
                      } else if (argTypes) {
                          for (int i = 0; i < argCount; i++) {
@@ -641,6 +641,10 @@ static TypeInfo checkExpr(TypeChecker* checker, Expr* expr) {
         case EXPR_SET:
             freeTypeInfoMembers(checkExpr(checker, expr->as.set.object));
             result = checkExpr(checker, expr->as.set.value);
+            break;
+
+        case EXPR_ARG_COUNT:
+            result = createType(TYPE_INT);
             break;
 
         case EXPR_THIS:
@@ -880,9 +884,16 @@ static void checkStmt(TypeChecker* checker, Stmt* stmt) {
                  // EXPR_CALL can enforce exact arity for every
                  // function, not just ones taking >= 1 argument.
                  int paramCount = stmt->as.func_decl.params ? stmt->as.func_decl.params->count : 0;
+                 int minParamCount = paramCount;
+                 if (stmt->as.func_decl.paramDefaults) {
+                     for (int di = 0; di < stmt->as.func_decl.paramDefaults->count; di++) {
+                         if (stmt->as.func_decl.paramDefaults->items[di] != NULL) minParamCount--;
+                     }
+                 }
                  funcType.paramTypes = (TypeInfo*)calloc((size_t)(paramCount > 0 ? paramCount : 1), sizeof(TypeInfo));
                  if (funcType.paramTypes) {
                      funcType.paramCount = paramCount;
+                     funcType.minParamCount = minParamCount;
                      StringList* ptypes = stmt->as.func_decl.paramTypes;
                      for (int i = 0; i < paramCount; i++) {
                          if (ptypes && i < ptypes->count &&
@@ -1372,6 +1383,7 @@ void initTypeChecker(TypeChecker *checker) {
     if (clockType.returnType) *clockType.returnType = createType(TYPE_FLOAT);
     clockType.paramTypes = (TypeInfo*)calloc(1, sizeof(TypeInfo));
     clockType.paramCount = 0;
+    clockType.minParamCount = 0;
     defineSymbol(checker, "clock", clockType);
     freeTypeInfoMembers(clockType);
 
@@ -1382,6 +1394,7 @@ void initTypeChecker(TypeChecker *checker) {
     lenType.paramTypes = (TypeInfo*)calloc(1, sizeof(TypeInfo));
     if (lenType.paramTypes) lenType.paramTypes[0] = createType(TYPE_UNKNOWN);
     lenType.paramCount = 1;
+    lenType.minParamCount = 1;
     defineSymbol(checker, "len", lenType);
     freeTypeInfoMembers(lenType);
 }

@@ -178,6 +178,7 @@ int disassembleInstruction(Chunk *chunk, int offset) {
   case OP_JUMP_IF_NIL:     return jumpInstruction("OP_JUMP_IF_NIL", 1, chunk, offset);
   case OP_JUMP_IF_NOT_NIL: return jumpInstruction("OP_JUMP_IF_NOT_NIL", 1, chunk, offset);
   case OP_IN:            return simpleInstruction("OP_IN", offset);
+  case OP_GET_ARG_COUNT: return simpleInstruction("OP_GET_ARG_COUNT", offset);
   case OP_LOOP:          return jumpInstruction("OP_LOOP", -1, chunk, offset);
   case OP_CALL:          return byteInstruction("OP_CALL", chunk, offset);
   case OP_CALL_SELF:     return byteInstruction("OP_CALL_SELF", chunk, offset);

@@ -511,6 +511,9 @@ void disasm_chunk(const Chunk *chunk) {
             case OP_IN:
                 offset = simple_instruction("OP_IN", offset);
                 break;
+            case OP_GET_ARG_COUNT:
+                offset = simple_instruction("OP_GET_ARG_COUNT", offset);
+                break;
             case OP_CALL_SELF:
                 offset = byte_instruction("OP_CALL_SELF", chunk, offset);
                 break;

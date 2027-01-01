@@ -120,6 +120,7 @@ struct ObjString {
 struct ObjFunction {
   Obj obj;
   int arity;
+  int minArity; /* arity minus trailing defaulted params */
   int upvalueCount;
   Chunk chunk;
   ObjString *name;

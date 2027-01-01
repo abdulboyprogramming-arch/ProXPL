@@ -137,6 +137,8 @@ typedef enum {
   OP_JUMP_IF_NOT_NIL,
   // Membership: [stack: item, container] -> [bool]
   OP_IN,
+  // Push this frame's supplied-argument count (default params)
+  OP_GET_ARG_COUNT,
   OP_HALT = 0xFF
 } OpCode;
 

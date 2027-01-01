@@ -71,6 +71,7 @@ static Expr *assignment(Parser *p);
 static Expr *actorMessaging(Parser *p);
 static Expr *ternary(Parser *p);
 static Expr *coalesce(Parser *p);
+static StmtList *applyDefaultParams(Parser *p, StringList *names, ExprList *defaults, StmtList *body, int line);
 static Expr *buildRangeExpr(Expr *lo, Expr *hi, bool inclusive, int line);
 static Expr *orExpr(Parser *p);
 static Expr *andExpr(Parser *p);
@@ -643,6 +644,7 @@ static Stmt *operatorDecl(Parser *p, AccessLevel access, bool isStatic, bool isA
 
   StringList *params = createStringList();
   StringList *paramTypes = createStringList();
+  ExprList *paramDefaults = createExprList();
   if (!check(p, TOKEN_RIGHT_PAREN)) {
     do {
       Token param = consume(p, TOKEN_IDENTIFIER, "Expect parameter name.");
@@ -666,6 +668,11 @@ static Stmt *operatorDecl(Parser *p, AccessLevel access, bool isStatic, bool isA
         appendString(paramTypes, ptype ? ptype : "");
         free(ptype);
       }
+      Expr *defaultExpr = NULL;
+      if (match(p, 1, TOKEN_EQUAL)) {
+        defaultExpr = expression(p);
+      }
+      appendExpr(paramDefaults, defaultExpr);
     } while (match(p, 1, TOKEN_COMMA));
   }
 
@@ -694,8 +701,10 @@ static Stmt *operatorDecl(Parser *p, AccessLevel access, bool isStatic, bool isA
   }
 
   {
+    body = applyDefaultParams(p, params, paramDefaults, body, line);
     Stmt *stmt = createFuncDeclStmt(opName, params, body, false, access, isStatic, isAbstract, contextCondition, NULL, NULL, line, 0);
     stmt->as.func_decl.paramTypes = paramTypes;
+    stmt->as.func_decl.paramDefaults = paramDefaults;
     if (opReturnName) {
       stmt->as.func_decl.returnType.name = opReturnName;
       stmt->as.func_decl.returnType.kind = annotationTypeKind(opReturnName);
@@ -742,6 +751,7 @@ static Stmt *funcDecl(Parser *p, const char *kind, bool isAsync, AccessLevel acc
 
   StringList *params = createStringList();
   StringList *paramTypes = createStringList();
+  ExprList *paramDefaults = createExprList();
   if (!check(p, TOKEN_RIGHT_PAREN)) {
     do {
       Token param = consume(p, TOKEN_IDENTIFIER, "Expect parameter name.");
@@ -765,6 +775,11 @@ static Stmt *funcDecl(Parser *p, const char *kind, bool isAsync, AccessLevel acc
         appendString(paramTypes, ptype ? ptype : "");
         free(ptype);
       }
+      Expr *defaultExpr = NULL;
+      if (match(p, 1, TOKEN_EQUAL)) {
+        defaultExpr = expression(p);
+      }
+      appendExpr(paramDefaults, defaultExpr);
     } while (match(p, 1, TOKEN_COMMA));
   }
 
@@ -796,8 +811,10 @@ static Stmt *funcDecl(Parser *p, const char *kind, bool isAsync, AccessLevel acc
       body = block(p);
   }
 
+  body = applyDefaultParams(p, params, paramDefaults, body, nameToken.line);
   Stmt *stmt = createFuncDeclStmt(name, params, body, isAsync, access, isStatic, isAbstract, contextCondition, genericParams, genericBounds, nameToken.line, 0);
   stmt->as.func_decl.paramTypes = paramTypes;
+  stmt->as.func_decl.paramDefaults = paramDefaults;
   if (funcReturnName) {
       // Ownership transfers to the AST node (freed by freeStmt).
       stmt->as.func_decl.returnType.name = funcReturnName;
@@ -2434,6 +2451,55 @@ static Expr *buildRangeExpr(Expr *lo, Expr *hi, bool inclusive, int line) {
     return createCallExpr(lambda, createExprList(), line, 0);
 }
 
+// Default parameter values: func f(a, b = <expr>) desugars to a
+// prologue prepended to the body —
+//   if ($argCount <= 1) { b = <expr>; }
+// — so defaults are evaluated per call, only when the caller
+// omitted the argument, and may reference earlier parameters.
+// (OP_GET_ARG_COUNT reads CallFrame.argCount.) A required
+// parameter after a defaulted one is a parse error, matching
+// Python: positional omission could never supply it.
+static StmtList *applyDefaultParams(Parser *p, StringList *names, ExprList *defaults, StmtList *body, int line) {
+  if (!defaults) return body;
+  bool seenDefault = false;
+  bool anyDefault = false;
+  for (int i = 0; i < defaults->count; i++) {
+    if (defaults->items[i] != NULL) {
+      seenDefault = true;
+      anyDefault = true;
+    } else if (seenDefault && names && i < names->count) {
+      char msg[256];
+      snprintf(msg, sizeof(msg), "Required parameter '%s' cannot follow a parameter with a default value.", names->items[i]);
+      parserError(p, msg);
+    }
+  }
+  if (!body || !anyDefault) return body;
+  StmtList *out = createStmtList();
+  for (int i = 0; i < defaults->count; i++) {
+    Expr *def = defaults->items[i];
+    if (!def) continue;
+    Expr *cond = createBinaryExpr(createArgCountExpr(line, 0), "<=",
+                                  createLiteralExpr(NUMBER_VAL((double)i), line, 0), line, 0);
+    StmtList *thenBody = createStmtList();
+    appendStmt(thenBody, createExpressionStmt(
+        createAssignExpr(names->items[i], def, line, 0), line, 0));
+    // Ownership of def moved into the prologue assign; leave a
+    // placeholder literal behind so paramDefaults keeps its
+    // parallel shape for codegen minArity counting and both
+    // lists can be freed without double-freeing the expression.
+    defaults->items[i] = createLiteralExpr(NULL_VAL, line, 0);
+    appendStmt(out, createIfStmt(cond, createBlockStmt(thenBody, line, 0), NULL, line, 0));
+  }
+  for (int i = 0; i < body->count; i++) {
+    appendStmt(out, body->items[i]);
+  }
+  // Statements moved to the new list; free only the old shell
+  // (struct + items array), never the statements themselves.
+  FREE_ARRAY(&vm, Stmt *, body->items, body->capacity);
+  FREE(&vm, StmtList, body);
+  return out;
+}
+
 // [value for var in iterable if cond] desugars to an
 // immediately-invoked lambda (SPEC.md section 4.3):
 //   (func() {
@@ -2882,6 +2948,7 @@ static Expr *primary(Parser *p) {
     int line = previous(p).line;
     consume(p, TOKEN_LEFT_PAREN, "Expect '(' after 'func'.");
     StringList *parameters = createStringList();
+    ExprList *paramDefaults = createExprList();
     if (!check(p, TOKEN_RIGHT_PAREN)) {
       do {
         Token paramTok = consume(p, TOKEN_IDENTIFIER, "Expect parameter name.");
@@ -2891,6 +2958,11 @@ static Expr *primary(Parser *p) {
         if (match(p, 1, TOKEN_COLON)) {
           advance(p);
         }
+        Expr *defaultExpr = NULL;
+        if (match(p, 1, TOKEN_EQUAL)) {
+          defaultExpr = expression(p);
+        }
+        appendExpr(paramDefaults, defaultExpr);
       } while (match(p, 1, TOKEN_COMMA));
     }
     consume(p, TOKEN_RIGHT_PAREN, "Expect ')' after parameters.");
@@ -2899,7 +2971,10 @@ static Expr *primary(Parser *p) {
     }
     consume(p, TOKEN_LEFT_BRACE, "Expect '{' before function body.");
     StmtList *body = block(p);
-    return createLambdaExpr(parameters, body, line, 0);
+    body = applyDefaultParams(p, parameters, paramDefaults, body, line);
+    Expr *lambdaExpr = createLambdaExpr(parameters, body, line, 0);
+    lambdaExpr->as.lambda.paramDefaults = paramDefaults;
+    return lambdaExpr;
   }
 
   parserError(p, "Expect expression.");

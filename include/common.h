@@ -61,6 +61,7 @@ typedef struct CallFrame {
   struct ObjClosure* closure;
   uint8_t* ip;
   Value* slots;
+  int argCount; /* arguments actually supplied by the caller */
 } CallFrame;
 typedef struct Expr Expr;
 typedef struct Stmt Stmt;
