@@ -182,6 +182,7 @@ int disassembleInstruction(Chunk *chunk, int offset) {
   case OP_LOOP:          return jumpInstruction("OP_LOOP", -1, chunk, offset);
   case OP_CALL:          return byteInstruction("OP_CALL", chunk, offset);
   case OP_CALL_SELF:     return byteInstruction("OP_CALL_SELF", chunk, offset);
+  case OP_TAIL_CALL_SELF: return byteInstruction("OP_TAIL_CALL_SELF", chunk, offset);
   case OP_INVOKE:        return invokeInstruction("OP_INVOKE", chunk, offset);
   case OP_INVOKE_LONG: {
     if (offset + 4 >= chunk->count) {

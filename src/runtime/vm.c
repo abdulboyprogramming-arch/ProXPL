@@ -541,7 +541,10 @@ static InterpretResult runExImpl(VM* pvm, int targetFrameCount) {
 #endif
   if (setjmp(pvm->exceptionJump) != 0) {
       // Exception caught and unwound. Reload local frame registers.
+      // The error is handled now; clear the flag natives poll, or
+      // stale state leaks into later unrelated calls.
       LOAD_FRAME();
+      pvm->hadRuntimeError = false;
   }
 #ifdef _MSC_VER
 #pragma warning(pop)
@@ -606,6 +609,7 @@ static InterpretResult runExImpl(VM* pvm, int targetFrameCount) {
       [OP_CALL] = &&DO_OP_CALL,
       [OP_INVOKE] = &&DO_OP_INVOKE,
       [OP_INVOKE_LONG] = &&DO_OP_INVOKE_LONG,
+      [OP_TAIL_CALL_SELF] = &&DO_OP_TAIL_CALL_SELF,
       [OP_SUPER_INVOKE] = &&DO_OP_SUPER_INVOKE,
       [OP_CLOSURE] = &&DO_OP_CLOSURE,
       [OP_CLOSURE_LONG] = &&DO_OP_CLOSURE_LONG,
@@ -2044,6 +2048,31 @@ static InterpretResult runExImpl(VM* pvm, int targetFrameCount) {
           return INTERPRET_RUNTIME_ERROR;
       }
       LOAD_FRAME();
+      DISPATCH();
+  }
+
+  CASE_OP(OP_TAIL_CALL_SELF) {
+      int argCount = READ_BYTE();
+      ObjClosure* closure = frame->closure;
+      ObjFunction* fn = closure->function;
+      if (argCount < fn->minArity || argCount > fn->arity) {
+          STORE_FRAME();
+          if (fn->minArity == fn->arity) {
+              runtimeError(pvm, "Expected %d arguments but got %d.", fn->arity, argCount);
+          } else {
+              runtimeError(pvm, "Expected between %d and %d arguments but got %d.", fn->minArity, fn->arity, argCount);
+          }
+          return INTERPRET_RUNTIME_ERROR;
+      }
+      if (pvm->openUpvalues != NULL) closeUpvalues(pvm, frame->slots);
+      memmove(frame->slots + 1, stackTop - argCount, (size_t)argCount * sizeof(Value));
+      stackTop = frame->slots + 1 + argCount;
+      for (int pi = argCount; pi < fn->arity; pi++) {
+          *stackTop++ = NIL_VAL;
+      }
+      frame->argCount = argCount;
+      frame->ip = fn->chunk.code;
+      ip = frame->ip;
       DISPATCH();
   }
   

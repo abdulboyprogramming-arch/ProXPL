@@ -141,6 +141,8 @@ typedef enum {
   OP_GET_ARG_COUNT,
   // OP_INVOKE with a 3-byte constant index (name), then arg count
   OP_INVOKE_LONG,
+  // Tail self-call: reuse the current frame (args on stack)
+  OP_TAIL_CALL_SELF,
   OP_HALT = 0xFF
 } OpCode;
 

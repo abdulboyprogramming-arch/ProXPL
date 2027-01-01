@@ -1127,6 +1127,33 @@ static void genStmt(BytecodeGen* gen, Stmt* stmt) {
             break;
         }
         case STMT_RETURN: {
+            // Tail self-call: `return f(args)` where f is this
+            // function (same resolution rules as OP_CALL_SELF in
+            // EXPR_CALL) reuses the frame via OP_TAIL_CALL_SELF.
+            {
+                Expr *val = stmt->as.return_stmt.value;
+                if (val && val->type == EXPR_CALL &&
+                    gen->compiler->type == COMP_FUNCTION &&
+                    !gen->compiler->isMethod &&
+                    val->as.call.callee->type == EXPR_VARIABLE &&
+                    gen->compiler->function->name != NULL &&
+                    strcmp(val->as.call.callee->as.variable.name, gen->compiler->function->name->chars) == 0 &&
+                    resolveLocal(gen, val->as.call.callee->as.variable.name) == -1 &&
+                    resolveUpvalue(gen, gen->compiler, val->as.call.callee->as.variable.name) == -1) {
+                    int argCount = val->as.call.arguments ? val->as.call.arguments->count : 0;
+                    if (argCount > 255) {
+                        fprintf(stderr, "Error at line %d: Can't have more than 255 arguments.\n", stmt->line);
+                        gen->hadError = true;
+                        break;
+                    }
+                    for (int i = 0; i < argCount; i++) {
+                        genExpr(gen, val->as.call.arguments->items[i]);
+                    }
+                    writeChunk(gen->chunk, OP_TAIL_CALL_SELF, stmt->line);
+                    emitByte(gen, (uint8_t)argCount, stmt->line);
+                    break;
+                }
+            }
             if (stmt->as.return_stmt.value) {
                 genExpr(gen, stmt->as.return_stmt.value);
             } else {

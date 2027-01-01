@@ -1,0 +1,114 @@
+// Regression tests for tail self-recursion:
+//   return f(args)      (f = the enclosing function itself)
+// compiles to OP_TAIL_CALL_SELF, which reuses the current call
+// frame: arbitrarily deep tail recursion runs in O(1) stack.
+// Non-tail recursion, mutual recursion, and ordinary calls are
+// unaffected; closures capturing parameters keep per-iteration
+// values (upvalues close before the frame is reused).
+
+func assertEq(actual, expected, message) {
+    if (actual == expected) {
+        print("PASS: " + message);
+    } else {
+        print("FAIL: " + message + " (got " + to_string(actual) + ", want " + to_string(expected) + ")");
+        exit(1);
+    }
+}
+
+func sumTo(n, acc = 0) {
+    if (n == 0) {
+        return acc;
+    }
+    return sumTo(n - 1, acc + n);
+}
+
+assertEq(sumTo(5), 15, "tail recursion basic");
+assertEq(sumTo(200000), 20000100000, "deep tail recursion does not overflow");
+assertEq(sumTo(10, 100), 155, "tail recursion with accumulator start");
+
+func fib(n) {
+    if (n < 2) {
+        return n;
+    }
+    return fib(n - 1) + fib(n - 2);
+}
+
+assertEq(fib(15), 610, "non-tail recursion unchanged");
+
+func countdown(n) {
+    if (n == 0) {
+        return "done";
+    }
+    return countdown(n - 1);
+}
+
+assertEq(countdown(100000), "done", "deep countdown");
+
+// Arguments are fully evaluated before the frame is reused:
+// swapping accumulators works.
+func walk(a, b, n) {
+    if (n == 0) {
+        return a * 1000 + b;
+    }
+    return walk(b, a + b, n - 1);
+}
+
+assertEq(walk(1, 1, 10), 89144, "argument swap across tail call");
+
+// Defaulted parameters on tail calls: omitted args re-default.
+func drift(n, acc = 7) {
+    if (n == 0) {
+        return acc;
+    }
+    return drift(n - 1);
+}
+
+assertEq(drift(3), 7, "tail call with omitted default resets it");
+
+// Mutual recursion uses ordinary calls (depth-limited, small n).
+func isEven(n) {
+    if (n == 0) {
+        return true;
+    }
+    return isOdd(n - 1);
+}
+
+func isOdd(n) {
+    if (n == 0) {
+        return false;
+    }
+    return isEven(n - 1);
+}
+
+assertEq(isEven(10), true, "mutual recursion even");
+assertEq(isOdd(7), true, "mutual recursion odd");
+
+// Closures created before a tail call keep their iteration's
+// parameter values even though the slots are reused.
+let captures = [0 for q in [1]];
+func captureWalk(n) {
+    if (n == 0) {
+        return null;
+    }
+    let saved = n;
+    push(captures, func() { return saved; });
+    return captureWalk(n - 1);
+}
+
+captureWalk(3);
+assertEq(captures[1](), 3, "closure capture 3 preserved");
+assertEq(captures[2](), 2, "closure capture 2 preserved");
+assertEq(captures[3](), 1, "closure capture 1 preserved");
+
+// A lambda tail-calling its bound variable is NOT a self call
+// (name resolves to a local), so semantics stay ordinary.
+let fact = func(n, acc = 1) {
+    if (n == 0) {
+        return acc;
+    }
+    return fact(n - 1, acc * n);
+};
+
+assertEq(fact(5), 120, "lambda self-reference via local works");
+
+print("All tail call tests passed.");

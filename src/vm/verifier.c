@@ -422,6 +422,14 @@ static int decodeInstruction(Verifier* v, int ip) {
             v->netDelta[ip] = -argc;
             return 2;
         }
+        case OP_TAIL_CALL_SELF: {
+            NEED(2);
+            int argc = code[ip + 1];
+            v->minRequired[ip] = argc;
+            v->netDelta[ip] = -argc;
+            v->terminates[ip] = true; /* restarts the frame; no fallthrough */
+            return 2;
+        }
         case OP_CALL: {
             NEED(2);
             int argc = code[ip + 1];
