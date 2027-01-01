@@ -135,6 +135,8 @@ typedef enum {
   // OP_POP_JUMP_IF_FALSE). Back ?. safe navigation and ?? coalesce.
   OP_JUMP_IF_NIL,
   OP_JUMP_IF_NOT_NIL,
+  // Membership: [stack: item, container] -> [bool]
+  OP_IN,
   OP_HALT = 0xFF
 } OpCode;
 

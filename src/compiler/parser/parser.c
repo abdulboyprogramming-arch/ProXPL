@@ -71,6 +71,7 @@ static Expr *assignment(Parser *p);
 static Expr *actorMessaging(Parser *p);
 static Expr *ternary(Parser *p);
 static Expr *coalesce(Parser *p);
+static Expr *buildRangeExpr(Expr *lo, Expr *hi, bool inclusive, int line);
 static Expr *orExpr(Parser *p);
 static Expr *andExpr(Parser *p);
 static Expr *bitwiseOr(Parser *p);
@@ -2058,7 +2059,7 @@ static Expr *equality(Parser *p) {
   Expr *expr = comparison(p);
 
   int opIter = 0;
-  while (opIter++ < MAX_PARSE_DEPTH && match(p, 2, TOKEN_EQUAL_EQUAL, TOKEN_BANG_EQUAL)) {
+  while (opIter++ < MAX_PARSE_DEPTH && match(p, 3, TOKEN_EQUAL_EQUAL, TOKEN_BANG_EQUAL, TOKEN_IN)) {
     Token op = previous(p);
     char *opStr = tokenToString(op);
     Expr *right = comparison(p);
@@ -2148,29 +2149,43 @@ static Expr *factor(Parser *p) {
   return expr;
 }
 
-static Expr *unary(Parser *p) {
+static Expr *unaryImpl(Parser *p, bool allowRange) {
   if (!enterDepth(p)) return createLiteralExpr(NULL_VAL, previous(p).line, 0);
+  Expr *expr;
   if (match(p, 1, TOKEN_AWAIT)) {
       Token op = previous(p);
-      Expr *right = unary(p);
-    p->depth--;
-      return createAwaitExpr(right, op.line, 0);
-  }
-  if (match(p, 3, TOKEN_BANG, TOKEN_MINUS, TOKEN_TILDE)) {
+      Expr *right = unaryImpl(p, false);
+      expr = createAwaitExpr(right, op.line, 0);
+  } else if (match(p, 3, TOKEN_BANG, TOKEN_MINUS, TOKEN_TILDE)) {
     Token op = previous(p);
     char *opStr = tokenToString(op);
-    Expr *right = unary(p);
-    p->depth--;
-    Expr *expr = createUnaryExpr(opStr, right, op.line, 0);
+    Expr *right = unaryImpl(p, false);
+    Expr *wrapped = createUnaryExpr(opStr, right, op.line, 0);
     free(opStr);
-    return expr;
+    expr = wrapped;
+  } else {
+    expr = call(p);
   }
 
-  {
-    Expr *prim = call(p);
-    p->depth--;
-    return prim;
+  // Range literals bind at unary level (tighter than + and -):
+  // a..b is [a, a+1, ..., b); a..=b includes b. The high bound
+  // is a unary expression, so 5..-1 is a valid empty range and
+  // -5..5 ranges from -5 (the minus applies to the low bound,
+  // which is why prefix operands parse with allowRange=false:
+  // the range check runs only at the outermost unary level).
+  while (allowRange && match(p, 1, TOKEN_DOT_DOT)) {
+    Token op = previous(p);
+    bool inclusive = match(p, 1, TOKEN_EQUAL);
+    Expr *hi = unary(p);
+    expr = buildRangeExpr(expr, hi, inclusive, op.line);
   }
+
+  p->depth--;
+  return expr;
+}
+
+static Expr *unary(Parser *p) {
+  return unaryImpl(p, true);
 }
 
 static Expr *call(Parser *p) {
@@ -2329,6 +2344,96 @@ static char* unescapeStringLiteral(const char* start, int len, int* outLen) {
     if (outLen) *outLen = o;
     return out;
 }
+// {k: v for var in iterable if cond} desugars like list
+// comprehensions (SPEC.md section 4.3), building a dictionary
+// with $compr_dict[key] = value per accepted element.
+static Expr *buildDictComprehension(Expr *key, Expr *value, const char *varName,
+                                    Expr *iterable, Expr *condition,
+                                    int line) {
+    const char *DICT = "$compr_dict";
+    const char *ITER = "$compr_iter";
+    const char *INDEX = "$compr_index";
+
+    StmtList *body = createStmtList();
+    appendStmt(body, createVarDeclStmt(DICT, createDictionaryExpr(createDictPairList(), line, 0), false, false, 0, line, 0));
+    appendStmt(body, createVarDeclStmt(ITER, iterable, false, false, 0, line, 0));
+    appendStmt(body, createVarDeclStmt(INDEX, createLiteralExpr(NUMBER_VAL(0), line, 0), false, false, 0, line, 0));
+
+    ExprList *lenArgs = createExprList();
+    appendExpr(lenArgs, createVariableExpr(ITER, line, 0));
+    Expr *loopCond = createBinaryExpr(createVariableExpr(INDEX, line, 0), "<",
+        createCallExpr(createVariableExpr("len", line, 0), lenArgs, line, 0),
+        line, 0);
+
+    StmtList *loopBody = createStmtList();
+    appendStmt(loopBody, createVarDeclStmt(varName,
+        createIndexExpr(createVariableExpr(ITER, line, 0),
+                        createVariableExpr(INDEX, line, 0), line, 0),
+        false, false, 0, line, 0));
+    appendStmt(loopBody, createExpressionStmt(
+        createAssignExpr(INDEX,
+            createBinaryExpr(createVariableExpr(INDEX, line, 0), "+",
+                             createLiteralExpr(NUMBER_VAL(1), line, 0), line, 0),
+            line, 0), line, 0));
+
+    Stmt *setStmt = createExpressionStmt(
+        createSetIndexExpr(createVariableExpr(DICT, line, 0), key, value, line, 0),
+        line, 0);
+    if (condition) {
+        StmtList *thenBody = createStmtList();
+        appendStmt(thenBody, setStmt);
+        appendStmt(loopBody, createIfStmt(condition, createBlockStmt(thenBody, line, 0), NULL, line, 0));
+    } else {
+        appendStmt(loopBody, setStmt);
+    }
+
+    appendStmt(body, createWhileStmt(loopCond, createBlockStmt(loopBody, line, 0), line, 0));
+    appendStmt(body, createReturnStmt(createVariableExpr(DICT, line, 0), line, 0));
+
+    Expr *lambda = createLambdaExpr(createStringList(), body, line, 0);
+    return createCallExpr(lambda, createExprList(), line, 0);
+}
+
+// a..b (and a..=b inclusive) desugar to a loop building
+// [a, a+1, ..., b) with both bounds evaluated once into
+// hidden locals (SPEC.md section 4.3). Range binds at unary
+// level, tighter than + and -: parenthesize (1..n + 1) as
+// 1..(n + 1) when the bound is a compound expression.
+static Expr *buildRangeExpr(Expr *lo, Expr *hi, bool inclusive, int line) {
+    const char *LO = "$range_lo";
+    const char *HI = "$range_hi";
+    const char *RES = "$range_res";
+    const char *I = "$range_i";
+
+    StmtList *body = createStmtList();
+    appendStmt(body, createVarDeclStmt(LO, lo, false, false, 0, line, 0));
+    appendStmt(body, createVarDeclStmt(HI, hi, false, false, 0, line, 0));
+    appendStmt(body, createVarDeclStmt(RES, createListExpr(createExprList(), line, 0), false, false, 0, line, 0));
+    appendStmt(body, createVarDeclStmt(I, createVariableExpr(LO, line, 0), false, false, 0, line, 0));
+
+    Expr *loopCond = createBinaryExpr(createVariableExpr(I, line, 0),
+        inclusive ? "<=" : "<",
+        createVariableExpr(HI, line, 0), line, 0);
+
+    StmtList *loopBody = createStmtList();
+    ExprList *pushArgs = createExprList();
+    appendExpr(pushArgs, createVariableExpr(RES, line, 0));
+    appendExpr(pushArgs, createVariableExpr(I, line, 0));
+    appendStmt(loopBody, createExpressionStmt(
+        createCallExpr(createVariableExpr("push", line, 0), pushArgs, line, 0), line, 0));
+    appendStmt(loopBody, createExpressionStmt(
+        createAssignExpr(I,
+            createBinaryExpr(createVariableExpr(I, line, 0), "+",
+                             createLiteralExpr(NUMBER_VAL(1), line, 0), line, 0),
+            line, 0), line, 0));
+
+    appendStmt(body, createWhileStmt(loopCond, createBlockStmt(loopBody, line, 0), line, 0));
+    appendStmt(body, createReturnStmt(createVariableExpr(RES, line, 0), line, 0));
+
+    Expr *lambda = createLambdaExpr(createStringList(), body, line, 0);
+    return createCallExpr(lambda, createExprList(), line, 0);
+}
+
 // [value for var in iterable if cond] desugars to an
 // immediately-invoked lambda (SPEC.md section 4.3):
 //   (func() {
@@ -2733,12 +2838,41 @@ static Expr *primary(Parser *p) {
   if (match(p, 1, TOKEN_LEFT_BRACE)) {
     DictPairList *pairs = createDictPairList();
     if (!check(p, TOKEN_RIGHT_BRACE)) {
-      do {
+      Expr *firstKey = expression(p);
+      consume(p, TOKEN_COLON, "Expect ':'.");
+      Expr *firstValue = expression(p);
+      if (match(p, 1, TOKEN_FOR)) {
+        int compLine = previous(p).line;
+        Token varTok;
+        if (check(p, TOKEN_IDENTIFIER)) {
+          varTok = advance(p);
+        } else {
+          parserError(p, "Expect loop variable name in comprehension.");
+          varTok = peek(p);
+        }
+        char *varName = tokenToString(varTok);
+        consume(p, TOKEN_IN, "Expect 'in' after the comprehension variable.");
+        Expr *iterable = expression(p);
+        Expr *condition = NULL;
+        if (match(p, 1, TOKEN_IF)) {
+          condition = expression(p);
+        }
+        if (check(p, TOKEN_FOR)) {
+          parserError(p, "Only one 'for' clause is supported in a comprehension; nest comprehensions instead.");
+        }
+        consume(p, TOKEN_RIGHT_BRACE, "Expect '}' to close comprehension.");
+        Expr *compExpr = buildDictComprehension(firstKey, firstValue, varName, iterable, condition, compLine);
+        free(varName);
+        freeDictPairList(pairs);
+        return compExpr;
+      }
+      appendDictPair(pairs, firstKey, firstValue);
+      while (match(p, 1, TOKEN_COMMA)) {
         Expr *key = expression(p);
         consume(p, TOKEN_COLON, "Expect ':'.");
         Expr *value = expression(p);
         appendDictPair(pairs, key, value);
-      } while (match(p, 1, TOKEN_COMMA));
+      }
     }
     consume(p, TOKEN_RIGHT_BRACE, "Expect '}'.");
     return createDictionaryExpr(pairs, previous(p).line, 0);

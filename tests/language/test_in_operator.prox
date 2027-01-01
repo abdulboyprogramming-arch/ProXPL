@@ -1,0 +1,102 @@
+// Regression tests for the membership operator `in` and for
+// `*` repetition of strings and lists.
+//
+// `in` scans lists (value equality), tensors (numeric),
+// dictionaries (string keys), and strings (substring). Wrong
+// operand shapes are catchable runtime errors. Repetition
+// follows Python: count < 0 yields the empty string/list.
+
+func assertEq(actual, expected, message) {
+    if (actual == expected) {
+        print("PASS: " + message);
+    } else {
+        print("FAIL: " + message + " (got " + to_string(actual) + ", want " + to_string(expected) + ")");
+        exit(1);
+    }
+}
+
+func assertTrue(condition, message) {
+    if (condition) {
+        print("PASS: " + message);
+    } else {
+        print("FAIL: " + message);
+        exit(1);
+    }
+}
+
+func assertListEq(actual, expected, message) {
+    if (to_string(actual) == to_string(expected)) {
+        print("PASS: " + message);
+    } else {
+        print("FAIL: " + message + " (got " + to_string(actual) + ", want " + to_string(expected) + ")");
+        exit(1);
+    }
+}
+
+// Real lists (built by comprehension push, not tensor literals).
+let lst = [x for x in [1, 2, 3]];
+assertTrue(2 in lst, "number in list");
+assertTrue(!(4 in lst), "missing number not in list");
+assertTrue("a" in ["a", "b"], "string in list of strings");
+assertTrue(null in [1, null, 2], "null in list");
+assertTrue(1 + 1 in lst, "in binds looser than +");
+assertListEq([x for x in [1, 2, 3, 4] if x in lst], [1, 2, 3], "in inside comprehension filter");
+
+// Tensor literals (uniform numeric lists are tensors).
+assertTrue(2 in [1, 2, 3], "number in tensor");
+assertTrue(!(9 in [1, 2, 3]), "missing number not in tensor");
+
+// Dictionaries check key presence.
+let d = {"k": 1};
+assertTrue("k" in d, "key in dict");
+assertTrue(!("nope" in d), "missing key not in dict");
+
+// Strings check substrings (length-aware, empty needle matches).
+assertTrue("ell" in "hello", "substring in string");
+assertTrue(!("z" in "hello"), "missing substring not in string");
+assertTrue("" in "hello", "empty substring in string");
+assertTrue("hello" in "hello", "whole string in itself");
+
+// Misuse raises catchable errors instead of misbehaving.
+let msg1 = "";
+try {
+    let z1 = 1 in 42;
+} catch (e) {
+    msg1 = e;
+}
+assertTrue(msg1 != "", "in on a number errors");
+
+let msg2 = "";
+try {
+    let z2 = 1 in d;
+} catch (e) {
+    msg2 = e;
+}
+assertTrue(msg2 != "", "non-string dict key errors");
+
+let msg3 = "";
+try {
+    let z3 = 1 in "abc";
+} catch (e) {
+    msg3 = e;
+}
+assertTrue(msg3 != "", "non-string substring errors");
+
+// String repetition.
+assertEq("ab" * 3, "ababab", "string repeated");
+assertEq(3 * "ab", "ababab", "number-first repeat");
+assertEq("x" * 0, "", "zero repeat is empty");
+assertEq("x" * -2, "", "negative repeat is empty");
+assertEq("ab" * 2 + "!", "abab!", "repeat binds like multiply");
+assertEq(len("ab" * 100), 200, "long repeat length");
+
+// List repetition (shallow copies of elements).
+let one = [0 for q in [1]];
+assertListEq(one * 3, [0, 0, 0], "list repeated");
+assertListEq(2 * one, [0, 0], "number-first list repeat");
+assertListEq(one * 0, [], "zero list repeat is empty");
+assertListEq(one * -1, [], "negative list repeat is empty");
+let words = ["a" for q in [1, 2]];
+assertListEq(words * 2, ["a", "a", "a", "a"], "multi-element list repeat");
+
+print("All membership and repetition tests passed.");

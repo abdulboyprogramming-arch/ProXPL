@@ -399,6 +399,10 @@ static int decodeInstruction(Verifier* v, int ip) {
             v->netDelta[ip] = -1; /* pops the tested value */
             return 3;
         }
+        case OP_IN:
+            v->minRequired[ip] = 2; /* [item, container] -> [bool] */
+            v->netDelta[ip] = -1;
+            return 1;
         case OP_LOOP: {
             NEED(3);
             v->jumpTarget[ip] = ip + 3 - SHORT_JUMP();

@@ -656,6 +656,7 @@ static InterpretResult runExImpl(VM* pvm, int targetFrameCount) {
       [OP_POP_JUMP_IF_FALSE] = &&DO_OP_POP_JUMP_IF_FALSE,
       [OP_JUMP_IF_NIL] = &&DO_OP_JUMP_IF_NIL,
       [OP_JUMP_IF_NOT_NIL] = &&DO_OP_JUMP_IF_NOT_NIL,
+      [OP_IN] = &&DO_OP_IN,
       [OP_CALL_SELF] = &&DO_OP_CALL_SELF,
       [OP_INC_LOCAL] = &&DO_OP_INC_LOCAL,
       [OP_DEC_LOCAL] = &&DO_OP_DEC_LOCAL,
@@ -1566,6 +1567,78 @@ static InterpretResult runExImpl(VM* pvm, int targetFrameCount) {
               runtimeError(pvm, "Operands must be numbers.");
               return INTERPRET_RUNTIME_ERROR;
           }
+      } else if ((IS_STRING(stackTop[-2]) && IS_NUMBER(stackTop[-1])) ||
+                 (IS_NUMBER(stackTop[-2]) && IS_STRING(stackTop[-1]))) {
+          // String repetition: "ab" * 3 == "ababab"; count < 0 -> "".
+          Value strVal = IS_STRING(stackTop[-2]) ? stackTop[-2] : stackTop[-1];
+          double countNum = AS_NUMBER(IS_STRING(stackTop[-2]) ? stackTop[-1] : stackTop[-2]);
+          int count = 0;
+          if (!doubleToIntChecked(countNum, &count)) {
+              STORE_FRAME();
+              runtimeError(pvm, "Repeat count must be a finite integer.");
+              return INTERPRET_RUNTIME_ERROR;
+          }
+          ObjString* str = AS_STRING(strVal);
+          int64_t total = 0;
+          if (count > 0) {
+              if (str->length > 0 && (int64_t)count > 10000000 / str->length) {
+                  STORE_FRAME();
+                  runtimeError(pvm, "Repeated string exceeds the size limit.");
+                  return INTERPRET_RUNTIME_ERROR;
+              }
+              total = (int64_t)str->length * count;
+          }
+          STORE_FRAME();
+          char* chars = ALLOCATE(pvm, char, (size_t)total + 1);
+          for (int i = 0; i < count; i++) {
+              memcpy(chars + (size_t)i * (size_t)str->length, str->chars, (size_t)str->length);
+          }
+          chars[total] = '\0';
+          ObjString* result = takeString(chars, (int)total);
+          LOAD_FRAME();
+          stackTop -= 2;
+          PUSH(OBJ_VAL(result));
+      } else if ((IS_LIST(stackTop[-2]) && IS_NUMBER(stackTop[-1])) ||
+                 (IS_NUMBER(stackTop[-2]) && IS_LIST(stackTop[-1]))) {
+          // List repetition: [0] * 3 == [0, 0, 0] (shallow copies);
+          // count < 0 -> [].
+          Value listVal = IS_LIST(stackTop[-2]) ? stackTop[-2] : stackTop[-1];
+          double countNum = AS_NUMBER(IS_LIST(stackTop[-2]) ? stackTop[-1] : stackTop[-2]);
+          int count = 0;
+          if (!doubleToIntChecked(countNum, &count)) {
+              STORE_FRAME();
+              runtimeError(pvm, "Repeat count must be a finite integer.");
+              return INTERPRET_RUNTIME_ERROR;
+          }
+          ObjList* source = AS_LIST(listVal);
+          int64_t total = 0;
+          if (count > 0) {
+              if (source->count > 0 && (int64_t)count > 10000000 / source->count) {
+                  STORE_FRAME();
+                  runtimeError(pvm, "Repeated list exceeds the size limit.");
+                  return INTERPRET_RUNTIME_ERROR;
+              }
+              total = (int64_t)source->count * count;
+          }
+          STORE_FRAME();
+          ObjList* result = newList();
+          LOAD_FRAME();
+          PUSH(OBJ_VAL(result));
+          if (total > 0) {
+              STORE_FRAME();
+              result->items = ALLOCATE(pvm, Value, (size_t)total);
+              LOAD_FRAME();
+              result->capacity = (int)total;
+              result->count = (int)total;
+              for (int64_t i = 0; i < total; i++) {
+                  result->items[i] = source->items[i % source->count];
+              }
+          }
+          // The result was pushed before allocating its items so the
+          // GC roots it ([..., list, count, result]); move it into the
+          // list slot and drop the count and the temporary slot.
+          stackTop[-3] = stackTop[-1];
+          stackTop -= 2;
       } else {
           STORE_FRAME();
           if (performTensorArithmetic(pvm, '*')) { LOAD_FRAME(); DISPATCH(); }
@@ -1694,6 +1767,62 @@ static InterpretResult runExImpl(VM* pvm, int targetFrameCount) {
       uint16_t offset = READ_SHORT();
       Value value = *(--stackTop);
       if (!IS_NIL(value)) ip += offset;
+      DISPATCH();
+  }
+
+  CASE_OP(OP_IN) {
+      Value container = stackTop[-1];
+      Value item = stackTop[-2];
+      bool found = false;
+      if (IS_LIST(container)) {
+          ObjList* list = AS_LIST(container);
+          for (int i = 0; i < list->count; i++) {
+              if (patternLiteralEquals(list->items[i], item)) {
+                  found = true;
+                  break;
+              }
+          }
+      } else if (IS_TENSOR(container)) {
+          if (!IS_NUMBER(item)) {
+              STORE_FRAME();
+              runtimeError(pvm, "Tensor membership requires a number.");
+              return INTERPRET_RUNTIME_ERROR;
+          }
+          ObjTensor* tensor = AS_TENSOR(container);
+          double needle = AS_NUMBER(item);
+          if (tensor->data != NULL) {
+              for (int i = 0; i < tensor->size; i++) {
+                  if (tensor->data[i] == needle) {
+                      found = true;
+                      break;
+                  }
+              }
+          }
+      } else if (IS_DICTIONARY(container)) {
+          if (!IS_STRING(item)) {
+              STORE_FRAME();
+              runtimeError(pvm, "Dictionary membership requires a string key.");
+              return INTERPRET_RUNTIME_ERROR;
+          }
+          ObjDictionary* dict = AS_DICTIONARY(container);
+          Value ignored;
+          found = tableGet(&dict->items, AS_STRING(item), &ignored);
+      } else if (IS_STRING(container) && IS_STRING(item)) {
+          ObjString* haystack = AS_STRING(container);
+          ObjString* needle = AS_STRING(item);
+          found = needle->length == 0;
+          for (int i = 0; !found && i + needle->length <= haystack->length; i++) {
+              if (memcmp(haystack->chars + i, needle->chars, (size_t)needle->length) == 0) {
+                  found = true;
+              }
+          }
+      } else {
+          STORE_FRAME();
+          runtimeError(pvm, "Right operand of 'in' must be a list, dictionary, string, or tensor.");
+          return INTERPRET_RUNTIME_ERROR;
+      }
+      stackTop -= 2;
+      PUSH(BOOL_VAL(found));
       DISPATCH();
   }
   
