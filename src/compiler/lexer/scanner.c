@@ -64,6 +64,11 @@ static bool skipWhitespace(Scanner *scanner) {
       advance(scanner);
       scanner->currentColumn = 1;
       break;
+    case '#':
+      // Line comment (also makes #!/usr/bin/env prox shebangs work)
+      while (peek(scanner) != '\n' && !isAtEnd(scanner))
+        advance(scanner);
+      break;
     case '/':
       if (peekNext(scanner) == '/') {
         // Line comment
