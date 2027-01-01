@@ -26,6 +26,9 @@ All notable changes to the ProXPL programming language will be documented in thi
 - **Collections Helpers**: `Collections.sum` (native delegation, now tensor-aware), `min`, `max`, `zip`, and `enumerate` in `std.lib.collections`. New `tests/integration/test_collections_helpers.prox`.
 - **Dictionary Comprehensions & Range Literals**: `{k: v for x in xs if c}` builds dictionaries with the same parser desugaring as list comprehensions; `a..b` / `a..=b` build numeric ranges (unary-level binding, parenthesize compound bounds). New `tests/language/test_ranges.prox`; dictionary checks added to `test_comprehensions.prox`.
 - **Membership & Repetition**: `item in container` (list scan, tensor compare, dictionary key, string substring; catchable errors on misuse via new `OP_IN`) and `*` repetition for strings and lists in either operand order. New `tests/language/test_in_operator.prox` (28 checks).
+- **For-In Loops**: `for v in collection { ... }` (parenthesized form too) over lists/tensors by element, strings by character, dictionaries by key; collection evaluated once, loop variable scoped, break/continue correct. New `tests/language/test_for_in.prox`.
+- **Method Syntax**: `receiver.name(args)` now compiles to `OP_INVOKE` (new `OP_INVOKE_LONG`; verifier/disassembler support) instead of allocating a bound method per call — instance/class/module dispatch without the allocation, plus built-in receiver methods on strings (`upper`/`lower`/`trim`/`len`), lists (`push`/`pop`/`len`), dictionaries (`keys`/`values`/`len`, and calling closures stored under keys), and tensors (`len`). New `values()` native and `tests/language/test_method_syntax.prox` (17 checks).
+- **Global `range()` Builtin**: `range(stop)`, `range(start, stop)`, `range(start, stop, step)` available without imports (same engine as `collections.range`).
 - **Default Parameters**: trailing `name = expr` parameters on functions, methods, constructors, and lambdas (`ObjFunction.minArity`, `CallFrame.argCount`, new `OP_GET_ARG_COUNT`); defaults evaluate per call only when omitted and may reference earlier parameters; a required parameter after a defaulted one is a parse error; missing arguments are nil-padded at call setup. New `tests/language/test_default_params.prox` (21 checks).
 
 ### Fixed
@@ -45,7 +48,7 @@ All notable changes to the ProXPL programming language will be documented in thi
 
 ### Changed
 - Project version bumped to `1.7.0` ("Verified Core") across `include/prox/version.h`, `include/common.h`, `setup.iss`, `extension/`, `extension/server/`, and `src/cli/`. CMake derives its project version from `version.h`.
-- Test totals: script suite 78 passed / 0 failed / 1 skipped (79 total); CTest 85/85 green, including the verifier, type-checker, VM-stack, IR-scope, GC-instance, comprehension, range, membership/repetition, default-parameter, safe-navigation, template-string, collections-helper, print-value, and REPL transcript tests. ASan/UBSan sweep 143 files clean; 600-case fuzz pass over the new syntax clean.
+- Test totals: script suite 80 passed / 0 failed / 1 skipped (81 total); CTest 87/87 green, including the verifier, type-checker, VM-stack, IR-scope, GC-instance, comprehension, range, for-in, method-syntax, membership/repetition, default-parameter, safe-navigation, template-string, collections-helper, print-value, and REPL transcript tests. ASan/UBSan sweep clean; fuzz passes over the new syntax clean.
 
 ## [1.6.5] - 2026-12-11
 ### Added

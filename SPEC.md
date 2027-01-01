@@ -146,6 +146,7 @@ statement ::= exprStmt
 - **If**: `if (expr) stmt (else stmt)?`
 - **While**: `while (expr) stmt`
 - **For**: `for (init?; cond?; incr?) stmt`
+- **For-In**: `for IDENT in expr stmt` (parentheses around `IDENT in expr` optional). Iterates lists/tensors by element, strings by character, and dictionaries by key; the collection is evaluated once and the loop variable is scoped to the loop. `break`/`continue` behave as in `while`.
 - **Return**: `return expr? ";"`
 
 ### 4.3. Expressions
@@ -181,6 +182,8 @@ primary    ::= NUMBER | STRING | "true" | "false" | "null"
 **Range literals.** `a..b` builds the list `[a, a+1, ..., b)` and `a..=b` includes `b`; descending or empty bounds yield `[]`. Range binds at unary level — tighter than `+`/`-` — so write compound bounds parenthesized: `1..(n + 1)`. The low bound may carry a prefix operator (`-5..5` starts at `-5`). Ranges over floats step by `1.0`.
 
 **Membership and repetition.** `item in container` tests membership with value equality: in a list it scans elements, in a tensor it compares numerically, in a dictionary it checks for the key (a string), and in a string it checks for a substring; other shapes are catchable runtime errors. `*` repeats strings and lists: `"ab" * 3` is `"ababab"`, `[0] * 3` is `[0, 0, 0]` (either operand order); a non-positive count yields the empty string/list. `in` binds at equality level.
+
+**Method calls.** `receiver.name(args)` compiles to an invoke: instances and classes dispatch to methods (no bound-method allocation), modules to their exports, and built-in receivers to a core native set — strings (`upper`, `lower`, `trim`, `len`/`length`), lists (`push`, `pop`, `len`/`length`), dictionaries (`keys`, `values`, `len`/`length`, plus calling closures stored under keys), tensors (`len`/`length`) — with the receiver as the first argument. Richer string operations live in `std.lib.str` (`StringUtils.split`, `replace`, ...). A global `range(stop)`, `range(start, stop)`, or `range(start, stop, step)` builtin builds the same lists as range literals.
 
 **Default parameters.** Trailing parameters may declare defaults (`func greet(name, punct = "!")`); omitted arguments take the default, evaluated per call — only when omitted — and later defaults may reference earlier parameters. A required parameter after a defaulted one is a parse error. Calling with too few or too many arguments is a catchable runtime error.
 

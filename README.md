@@ -639,6 +639,7 @@ See [BENCHMARKS.md](BENCHMARKS.md) for detailed performance comparisons.
 
 - **Actors, Channels, Enums, Match**: Synchronous `!`/`?` actor messaging with catchable unhandled-message errors, `spawn` syntax, capacity-bounded channels (`Channel(cap)` + `chan_close`), `enum` constants, and `match` desugared to `switch`.
 - **Comprehensions, Safe Navigation & Coalescing**: List comprehensions (`[x * x for x in xs if x > 1]`) over lists, tensors, and strings; `?.` safe navigation and `??` null coalescing with nil-only short-circuiting; string indexing (`s[i]`).
+- **For-In Loops & Method Syntax**: `for v in xs { ... }` over lists, strings, and dictionary keys; `s.upper()`, `xs.push(v)`, `d.keys()` receiver methods on built-in types (all method calls now dispatch through `OP_INVOKE` without allocating bound methods); global `range()` builtin.
 - **Ranges, Membership, Repetition & Default Parameters**: dictionary comprehensions (`{k: v for x in xs}`), range literals (`1..4`, `1..=4`), the `in` membership operator, string/list repetition (`"ab" * 3`), and trailing default parameter values evaluated per call when omitted.
 - **Class Field Initializers**: `let y = 42;` in a class body now initializes the field at construction instead of being silently dropped.
 - **CLI & REPL**: `prox --help` shows real usage; `prox inspect --ir` dumps real SSA IR; `--check` validates without running; the REPL supports multi-line input, auto-semicolons, and echoes expression results; collections print recursively.
