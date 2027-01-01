@@ -47,7 +47,7 @@ This document provides a transparent and authoritative audit of all language fea
 | **OOP** | `class`, `extends`, `this`, `super`, methods, fields, constructors | `✅ Production` | v1.0.0 | Single inheritance, dynamic method dispatch |
 | **Interfaces & Traits** | `interface`, `trait` declarations | `🟡 Beta` | v1.0.0 | Syntax parsed and type checked; runtime enforcement in beta |
 | **Error Handling** | `try` / `catch` / `throw` | `✅ Production` | v0.9.0 | Structured exception handling in VM |
-| **Collections** | Native Lists `[1, 2]`, Dictionaries `{"k": v}` | `✅ Production` | v0.5.0 | Dynamic resizing, index access `[]`, iteration, list/dictionary comprehensions, range literals `a..b`, for-in loops, built-in receiver methods (`s.upper()`, `xs.push(v)`, `d.keys()`) (v1.7.0) |
+| **Collections** | Native Lists `[1, 2]`, Dictionaries `{"k": v}` | `✅ Production` | v0.5.0 | Dynamic resizing, index access `[]`, iteration, list/dictionary comprehensions, range literals `a..b`, for-in loops, built-in receiver methods (`s.upper()`, `xs.push(v)`, `d.keys()`), `#` comments/shebangs (v1.7.0) |
 | **String Templates** | Backtick template literals (`` `Hello, ${name}!` ``) | `✅ Production` | v1.6.3 | Expression interpolation; always yields a string |
 | **Range Literals** | `a..b` half-open and `a..=b` inclusive numeric ranges | `✅ Production` | v1.7.0 | Builds a list; unary-level binding, parenthesize compound bounds |
 | **Membership & Repetition** | `item in container`, `"ab" * 3`, `[0] * 3` | `✅ Production` | v1.7.0 | List/tensor/dict/string membership via `OP_IN`; non-positive repeat counts yield empty |
