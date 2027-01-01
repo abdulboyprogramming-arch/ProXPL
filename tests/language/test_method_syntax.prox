@@ -66,4 +66,11 @@ try {
 }
 assertTrue(msg2 != "", "method on a number errors");
 
+// Dictionary get with fallback values.
+let profile = {"name": "ada"};
+assertEq(profile.get("name"), "ada", "dict get existing key");
+assertEq(profile.get("missing"), null, "dict get missing yields null");
+assertEq(profile.get("missing", "anon"), "anon", "dict get with default");
+assertEq(profile.get("name", "anon"), "ada", "dict get ignores default when present");
+
 print("All method syntax tests passed.");

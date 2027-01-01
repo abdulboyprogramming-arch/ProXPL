@@ -1,0 +1,64 @@
+// Regression tests for Collections method dispatch on lists
+// and tensors: after `use std.lib.collections;`, calls like
+// xs.sort(), xs.map(f), xs.zip(ys) dispatch to the matching
+// Collections static method with the receiver first. Core
+// methods (push/pop/len) keep working without the import.
+
+func assertEq(actual, expected, message) {
+    if (actual == expected) {
+        print("PASS: " + message);
+    } else {
+        print("FAIL: " + message + " (got " + to_string(actual) + ", want " + to_string(expected) + ")");
+        exit(1);
+    }
+}
+
+func assertTrue(condition, message) {
+    if (condition) {
+        print("PASS: " + message);
+    } else {
+        print("FAIL: " + message);
+        exit(1);
+    }
+}
+
+func assertListEq(actual, expected, message) {
+    if (to_string(actual) == to_string(expected)) {
+        print("PASS: " + message);
+    } else {
+        print("FAIL: " + message + " (got " + to_string(actual) + ", want " + to_string(expected) + ")");
+        exit(1);
+    }
+}
+
+// Before importing, Collections methods are not available.
+let preMsg = "";
+try {
+    let sortedPre = [3, 1, 2].sort();
+} catch (e) {
+    preMsg = e;
+}
+assertTrue(preMsg != "", "Collections method without import errors");
+
+use std.lib.collections;
+
+assertListEq([3, 1, 2].sort(), [1, 2, 3], "sort via method");
+assertListEq([1, 2, 3].reverse(), [3, 2, 1], "reverse via method");
+assertListEq([1, 2, 3].map(func(x) { return x * 10; }), [10, 20, 30], "map via method");
+assertListEq([1, 2, 3, 4].filter(func(x) { return x % 2 == 0; }), [2, 4], "filter via method");
+assertEq([1, 2, 3].sum(), 6, "sum via method");
+assertEq([1, 2, 3].min(), 1, "min via method");
+assertEq([1, 2, 3].max(), 3, "max via method");
+assertEq([5, 5, 6].indexOf(6), 2, "indexOf via method");
+assertTrue([5, 6].contains(6), "contains via method");
+assertListEq([1, 1, 2, 2, 3].unique(), [1, 2, 3], "unique via method");
+assertListEq([1, 2].zip(["a", "b"]), [[1, "a"], [2, "b"]], "zip via method");
+assertListEq(["x", "y"].enumerate(), [[0, "x"], [1, "y"]], "enumerate via method");
+assertListEq([1, 2, 3, 4].take(2), [1, 2], "take via method");
+assertListEq([1, 2, 3, 4].skip(2), [3, 4], "skip via method");
+
+// Core methods still win / coexist after import.
+assertEq([3, 1, 2].len(), 3, "core len via method after import");
+assertListEq(Collections.sort([9, 7]), [7, 9], "static call still works");
+
+print("All collections method tests passed.");

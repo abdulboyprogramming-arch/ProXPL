@@ -202,6 +202,8 @@ static bool tryBuiltinMethod(VM* pVM, Value receiver, ObjString* name, int argCo
     nativeName = "keys";
   } else if (IS_DICTIONARY(receiver) && strcmp(m, "values") == 0) {
     nativeName = "values";
+  } else if (IS_DICTIONARY(receiver) && strcmp(m, "get") == 0) {
+    nativeName = "$dict_get";
   }
   if (!nativeName) return false;
 
@@ -215,6 +217,26 @@ static bool tryBuiltinMethod(VM* pVM, Value receiver, ObjString* name, int argCo
   pVM->stackTop -= argCount + 1;
   push(pVM, result);
   return true;
+}
+
+// Dispatches to a static method of an imported stdlib class
+// (StringUtils for strings, Collections for lists/tensors) with
+// the receiver shifted in as the first argument.
+// Returns 1 handled, 0 class/method not found, -1 found but the
+// call itself failed (error already reported by call()).
+static int tryClassMethod(VM* pVM, const char* className, ObjString* name, int argCount) {
+  ObjString* cn = copyString(className, (int)strlen(className));
+  Value cls;
+  if (!tableGet(&pVM->globals, cn, &cls) || !IS_CLASS(cls)) return 0;
+  ObjClass* klass = AS_CLASS(cls);
+  Value meth;
+  if (!tableGet(&klass->methods, name, &meth) || !IS_CLOSURE(meth)) return 0;
+  if (pVM->stackTop >= pVM->stack + STACK_MAX) return 0;
+  memmove(pVM->stackTop - argCount, pVM->stackTop - argCount - 1,
+          (size_t)(argCount + 1) * sizeof(Value));
+  pVM->stackTop[-argCount - 1] = meth;
+  pVM->stackTop++;
+  return call(AS_CLOSURE(meth), argCount + 1, pVM) ? 1 : -1;
 }
 
 bool invoke(ObjString *name, int argCount, VM *pVM) {
@@ -246,22 +268,17 @@ bool invoke(ObjString *name, int argCount, VM *pVM) {
     if (IS_STRING(receiver)) {
       // Fall back to std.lib.str: when StringUtils is imported,
       // s.split(",") / s.replace(a, b) / s.reverse() dispatch to
-      // the class's static methods with the receiver first. Shift
-      // [receiver, args...] up one slot and insert the closure.
-      ObjString* suName = copyString("StringUtils", 11);
-      Value su;
-      if (tableGet(&pVM->globals, suName, &su) && IS_CLASS(su)) {
-        ObjClass* sk = AS_CLASS(su);
-        Value meth;
-        if (tableGet(&sk->methods, name, &meth) && IS_CLOSURE(meth) &&
-            pVM->stackTop < pVM->stack + STACK_MAX) {
-          memmove(pVM->stackTop - argCount, pVM->stackTop - argCount - 1,
-                  (size_t)(argCount + 1) * sizeof(Value));
-          pVM->stackTop[-argCount - 1] = meth;
-          pVM->stackTop++;
-          return call(AS_CLOSURE(meth), argCount + 1, pVM);
-        }
-      }
+      // the class's static methods with the receiver first.
+      int r = tryClassMethod(pVM, "StringUtils", name, argCount);
+      if (r == 1) return true;
+      if (r == -1) return false;
+    }
+    if (IS_LIST(receiver) || IS_TENSOR(receiver)) {
+      // Fall back to std.lib.collections: xs.sort(), xs.map(f),
+      // xs.zip(ys), xs.enumerate() and friends.
+      int r = tryClassMethod(pVM, "Collections", name, argCount);
+      if (r == 1) return true;
+      if (r == -1) return false;
     }
     if (IS_DICTIONARY(receiver)) {
       // Fall back to dict dot-call semantics: d.fn() calls the

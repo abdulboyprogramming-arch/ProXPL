@@ -280,6 +280,15 @@ static Value native_keys(int argCount, Value* args) {
     return pop(&vm);
 }
 
+static Value native_dict_get(int argCount, Value* args) {
+    if (argCount < 2 || !IS_DICTIONARY(args[0])) return NIL_VAL;
+    Value fallback = argCount >= 3 ? args[2] : NIL_VAL;
+    if (!IS_STRING(args[1])) return fallback;
+    ObjDictionary* dict = AS_DICTIONARY(args[0]);
+    Value value;
+    return tableGet(&dict->items, AS_STRING(args[1]), &value) ? value : fallback;
+}
+
 static Value native_values(int argCount, Value* args) {
     if (argCount < 1 || !IS_DICTIONARY(args[0])) return NIL_VAL;
     ObjDictionary* dict = AS_DICTIONARY(args[0]);
@@ -604,6 +613,7 @@ void registerStdLib(VM* pVM) {
     defineNative(pVM, "keys", native_keys);
     { extern Value native_col_range(int, Value*); defineNative(pVM, "range", native_col_range); }
     defineNative(pVM, "values", native_values);
+    defineNative(pVM, "$dict_get", native_dict_get);
     defineNative(pVM, "$for_items", native_for_items);
     defineNative(pVM, "list_push", native_push);
     defineNative(pVM, "push", native_push); 
