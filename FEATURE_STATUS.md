@@ -43,7 +43,7 @@ This document provides a transparent and authoritative audit of all language fea
 | **Primitives** | Integers, Floats, Booleans, Strings, Null | `✅ Production` | v0.5.0 | NaN-boxed 64-bit value representation |
 | **Variables** | `let`, `var`, `const` with lexical scoping | `✅ Production` | v0.5.0 | Full local, upvalue, and global scoping |
 | **Control Flow** | `if` / `else`, `while`, `for`, `switch` / `case`, `break`, `continue` | `✅ Production` | v0.5.0 | Optimized jump patching in bytecode |
-| **Functions** | First-class functions, closures, recursion, default parameters | `✅ Production` | v0.8.0 | Closures with upvalue capture on stack/heap; trailing defaults (`f(a, b = expr)`) evaluated per call when omitted (v1.7.0), may reference earlier parameters |
+| **Functions** | First-class functions, closures, recursion, default parameters | `✅ Production` | v0.8.0 | Closures with upvalue capture on stack/heap; trailing defaults (`f(a, b = expr)`) evaluated per call when omitted (v1.7.0), may reference earlier parameters; tail self-calls reuse frames (O(1) stack) |
 | **OOP** | `class`, `extends`, `this`, `super`, methods, fields, constructors | `✅ Production` | v1.0.0 | Single inheritance, dynamic method dispatch |
 | **Interfaces & Traits** | `interface`, `trait` declarations | `🟡 Beta` | v1.0.0 | Syntax parsed and type checked; runtime enforcement in beta |
 | **Error Handling** | `try` / `catch` / `throw` | `✅ Production` | v0.9.0 | Structured exception handling in VM |
