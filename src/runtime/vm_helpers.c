@@ -236,10 +236,33 @@ bool invoke(ObjString *name, int argCount, VM *pVM) {
   }
 
   if (IS_STRING(receiver) || IS_LIST(receiver) || IS_DICTIONARY(receiver) || IS_TENSOR(receiver)) {
+    bool hadErrorBefore = pVM->hadRuntimeError;
     if (tryBuiltinMethod(pVM, receiver, name, argCount)) {
       return true;
     }
-    if (pVM->hadRuntimeError) return false;
+    // Propagate only failures from the native just attempted;
+    // hadRuntimeError may still hold a previously caught error.
+    if (pVM->hadRuntimeError && !hadErrorBefore) return false;
+    if (IS_STRING(receiver)) {
+      // Fall back to std.lib.str: when StringUtils is imported,
+      // s.split(",") / s.replace(a, b) / s.reverse() dispatch to
+      // the class's static methods with the receiver first. Shift
+      // [receiver, args...] up one slot and insert the closure.
+      ObjString* suName = copyString("StringUtils", 11);
+      Value su;
+      if (tableGet(&pVM->globals, suName, &su) && IS_CLASS(su)) {
+        ObjClass* sk = AS_CLASS(su);
+        Value meth;
+        if (tableGet(&sk->methods, name, &meth) && IS_CLOSURE(meth) &&
+            pVM->stackTop < pVM->stack + STACK_MAX) {
+          memmove(pVM->stackTop - argCount, pVM->stackTop - argCount - 1,
+                  (size_t)(argCount + 1) * sizeof(Value));
+          pVM->stackTop[-argCount - 1] = meth;
+          pVM->stackTop++;
+          return call(AS_CLOSURE(meth), argCount + 1, pVM);
+        }
+      }
+    }
     if (IS_DICTIONARY(receiver)) {
       // Fall back to dict dot-call semantics: d.fn() calls the
       // closure stored under key "fn" (built-in names above win).

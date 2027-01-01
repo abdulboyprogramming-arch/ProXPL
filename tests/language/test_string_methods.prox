@@ -1,0 +1,49 @@
+// Regression tests for StringUtils method dispatch:
+//   "a,b,c".split(",")   "abc".reverse()
+// After `use std.lib.str;`, string method calls not in the core
+// built-in set (upper/lower/trim/len) dispatch to the matching
+// StringUtils static method with the receiver as first argument.
+// Without the import, unknown methods are catchable errors.
+
+func assertEq(actual, expected, message) {
+    if (actual == expected) {
+        print("PASS: " + message);
+    } else {
+        print("FAIL: " + message + " (got " + to_string(actual) + ", want " + to_string(expected) + ")");
+        exit(1);
+    }
+}
+
+func assertTrue(condition, message) {
+    if (condition) {
+        print("PASS: " + message);
+    } else {
+        print("FAIL: " + message);
+        exit(1);
+    }
+}
+
+// Before importing std.lib.str, split is not available.
+let preMsg = "";
+try {
+    let parts = "a,b".split(",");
+} catch (e) {
+    preMsg = e;
+}
+assertTrue(preMsg != "", "StringUtils method without import errors");
+
+use std.lib.str;
+
+let parts = "a,b,c".split(",");
+assertEq(len(parts), 3, "split via method");
+assertEq(parts[1], "b", "split element via method");
+assertEq("hello".reverse(), "olleh", "reverse via method");
+assertEq("a-b-a".replaceAll("-", "+"), "a+b+a", "replaceAll via method");
+assertTrue("hello".contains("ell"), "contains via method");
+assertTrue("hello".startsWith("he"), "startsWith via method");
+assertTrue("hello".endsWith("lo"), "endsWith via method");
+assertEq("hello".upper(), "HELLO", "core upper still wins");
+assertEq("a,b".split(",")[0], "a", "chained indexing after method call");
+assertEq(StringUtils.split("x;y", ";")[1], "y", "static call still works");
+
+print("All string method tests passed.");
