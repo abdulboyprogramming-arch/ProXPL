@@ -43,12 +43,14 @@ This document provides a transparent and authoritative audit of all language fea
 | **Primitives** | Integers, Floats, Booleans, Strings, Null | `✅ Production` | v0.5.0 | NaN-boxed 64-bit value representation |
 | **Variables** | `let`, `var`, `const` with lexical scoping | `✅ Production` | v0.5.0 | Full local, upvalue, and global scoping |
 | **Control Flow** | `if` / `else`, `while`, `for`, `switch` / `case`, `break`, `continue` | `✅ Production` | v0.5.0 | Optimized jump patching in bytecode |
-| **Functions** | First-class functions, closures, recursion, default parameters | `✅ Production` | v0.8.0 | Closures with upvalue capture on stack/heap |
+| **Functions** | First-class functions, closures, recursion, default parameters | `✅ Production` | v0.8.0 | Closures with upvalue capture on stack/heap; trailing defaults (`f(a, b = expr)`) evaluated per call when omitted (v1.7.0), may reference earlier parameters |
 | **OOP** | `class`, `extends`, `this`, `super`, methods, fields, constructors | `✅ Production` | v1.0.0 | Single inheritance, dynamic method dispatch |
 | **Interfaces & Traits** | `interface`, `trait` declarations | `🟡 Beta` | v1.0.0 | Syntax parsed and type checked; runtime enforcement in beta |
 | **Error Handling** | `try` / `catch` / `throw` | `✅ Production` | v0.9.0 | Structured exception handling in VM |
-| **Collections** | Native Lists `[1, 2]`, Dictionaries `{"k": v}` | `✅ Production` | v0.5.0 | Dynamic resizing, index access `[]`, iteration, list comprehensions `[x for x in xs if c]` |
+| **Collections** | Native Lists `[1, 2]`, Dictionaries `{"k": v}` | `✅ Production` | v0.5.0 | Dynamic resizing, index access `[]`, iteration, list/dictionary comprehensions, range literals `a..b` (v1.7.0) |
 | **String Templates** | Backtick template literals (`` `Hello, ${name}!` ``) | `✅ Production` | v1.6.3 | Expression interpolation; always yields a string |
+| **Range Literals** | `a..b` half-open and `a..=b` inclusive numeric ranges | `✅ Production` | v1.7.0 | Builds a list; unary-level binding, parenthesize compound bounds |
+| **Membership & Repetition** | `item in container`, `"ab" * 3`, `[0] * 3` | `✅ Production` | v1.7.0 | List/tensor/dict/string membership via `OP_IN`; non-positive repeat counts yield empty |
 | **Safe Navigation** | `?.` property/index/call access, `??` null coalescing | `✅ Production` | v1.7.0 | Null-receiver short-circuit only (arguments not evaluated); missing properties on non-null receivers still error |
 | **Operator Overloading** | Overloadable `+ - * / % @ == != < > <= >= [] []= ()` | `✅ Production` | v1.6.3 | Class-level operator methods |
 | **Type System** | Static type checking, type inference, symbol table | `✅ Production` | v0.8.0 | Multi-pass compile-time type validation |

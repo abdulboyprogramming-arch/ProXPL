@@ -123,7 +123,7 @@ Functions are declared with the `func` keyword. Parameters may optionally define
 
 ```ebnf
 funcDecl ::= "func" IDENTIFIER "(" parameters? ")" ( ":" type )? block
-parameters ::= IDENTIFIER ( ":" type )? ( "," IDENTIFIER ( ":" type )? )*
+parameters ::= IDENTIFIER ( ":" type )? ( "=" expression )? ( "," IDENTIFIER ( ":" type )? ( "=" expression )? )*
 ```
 
 ### 4.2. Statements
@@ -159,11 +159,12 @@ ternary    ::= coalesce ( "?" expression ":" ternary )?
 coalesce   ::= logicOr ( "??" logicOr )*
 logicOr    ::= logicAnd ( "||" logicAnd )*
 logicAnd   ::= equality ( "&&" equality )*
-equality   ::= comparison ( ( "!=" | "==" ) comparison )*
+equality   ::= comparison ( ( "!=" | "==" | "in" ) comparison )*
 comparison ::= term ( ( ">" | ">=" | "<" | "<=" ) term )*
 term       ::= factor ( ( "-" | "+" ) factor )*
 factor     ::= unary ( ( "/" | "*" | "%" ) unary )*
-unary      ::= ( "!" | "-" ) unary | call
+unary      ::= ( "!" | "-" | "~" ) unary | range
+range      ::= call ( ( ".." | "..=" ) unary )*
 call       ::= primary ( "(" arguments? ")" | "." IDENTIFIER
              | "?." IDENTIFIER ( "(" arguments? ")" )?
              | "?." "[" expression "]" | "[" expression "]" )*
@@ -171,10 +172,17 @@ primary    ::= NUMBER | STRING | "true" | "false" | "null"
              | "(" expression ")" | IDENTIFIER
              | "[" elements? "]" | "{" members? "}"
              | "[" expression "for" IDENTIFIER "in" expression ("if" expression)? "]"
+             | "{" expression ":" expression "for" IDENTIFIER "in" expression ("if" expression)? "}"
              | TEMPLATE_STRING
 ```
 
-**List comprehensions.** `[value for var in iterable]` builds a list by iterating `iterable` (a list, a tensor, or a string — strings iterate by character) and collecting `value` for each binding of `var`; an optional trailing `if cond` keeps only matching elements. The loop variable is scoped to the comprehension (it neither leaks nor clobbers an outer variable of the same name), comprehensions nest, and they may appear in any expression position: `[x * x for x in [1, 2, 3] if x > 1]` is `[4, 9]`. The iterable is evaluated once.
+**List comprehensions.** `[value for var in iterable]` builds a list by iterating `iterable` (a list, a tensor, or a string — strings iterate by character) and collecting `value` for each binding of `var`; an optional trailing `if cond` keeps only matching elements. The loop variable is scoped to the comprehension (it neither leaks nor clobbers an outer variable of the same name), comprehensions nest, and they may appear in any expression position: `[x * x for x in [1, 2, 3] if x > 1]` is `[4, 9]`. The iterable is evaluated once. The dictionary form `{key: value for var in iterable if cond}` works the same way, inserting `dict[key] = value` per element (keys must be strings, as with all dictionary keys; later duplicates overwrite earlier ones).
+
+**Range literals.** `a..b` builds the list `[a, a+1, ..., b)` and `a..=b` includes `b`; descending or empty bounds yield `[]`. Range binds at unary level — tighter than `+`/`-` — so write compound bounds parenthesized: `1..(n + 1)`. The low bound may carry a prefix operator (`-5..5` starts at `-5`). Ranges over floats step by `1.0`.
+
+**Membership and repetition.** `item in container` tests membership with value equality: in a list it scans elements, in a tensor it compares numerically, in a dictionary it checks for the key (a string), and in a string it checks for a substring; other shapes are catchable runtime errors. `*` repeats strings and lists: `"ab" * 3` is `"ababab"`, `[0] * 3` is `[0, 0, 0]` (either operand order); a non-positive count yields the empty string/list. `in` binds at equality level.
+
+**Default parameters.** Trailing parameters may declare defaults (`func greet(name, punct = "!")`); omitted arguments take the default, evaluated per call — only when omitted — and later defaults may reference earlier parameters. A required parameter after a defaulted one is a parse error. Calling with too few or too many arguments is a catchable runtime error.
 
 **Safe navigation and coalescing.** `recv?.name`, `recv?.[index]`, and `recv?.method(args)` evaluate to `null` when `recv` is `null`, without evaluating the access or the arguments; chained `?.` propagates `null` (so `a?.b?.c` is safe throughout). On a non-null receiver they behave exactly like `.`/`[]`/calls — a missing property on a non-null receiver is still an error. `a ?? b` evaluates to `a` when `a` is not `null` (which means `0`, `""`, and `false` pass through untouched), and to `b` otherwise; `b` is evaluated only when needed. `??` binds looser than `||` and tighter than the ternary conditional.
 
