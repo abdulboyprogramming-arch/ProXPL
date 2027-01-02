@@ -150,13 +150,16 @@ char* formatSource(const char* source, const FormatConfig* config) {
             }
             if (*p == '\0') break;
 
-            if (*p == '}') {
-                if (indentLevel > 0) indentLevel--;
-            }
+            // A line whose first token closes a block dedents
+            // for this line only. The brace itself is accounted
+            // in the main loop below, so same-line {...} pairs
+            // stay balanced instead of leaking one level.
+            int level = indentLevel;
+            if (*p == '}' && level > 0) level--;
 
-            int spaces = indentLevel * cfg.indentSize;
+            int spaces = level * cfg.indentSize;
             if (cfg.useTabs) {
-                for (int i = 0; i < indentLevel; i++) {
+                for (int i = 0; i < level; i++) {
                     if (!appendFmtChar(&out, &outIdx, &outCap, '\t')) { free(out); return NULL; }
                 }
             } else {
@@ -205,6 +208,7 @@ char* formatSource(const char* source, const FormatConfig* config) {
 
         if (*p == '}') {
             if (!appendFmtChar(&out, &outIdx, &outCap, '}')) { free(out); return NULL; }
+            if (indentLevel > 0) indentLevel--;
             p++;
             continue;
         }
