@@ -1,0 +1,61 @@
+// Regression tests for the global sequence builtins:
+//   zip(a, b)        pairs truncated to the shorter input
+//   enumerate(xs)    [[0, x0], [1, x1], ...]
+//   sorted(xs)       new sorted list (input never mutated)
+// All accept lists, tensors, and strings (element access).
+
+func assertEq(actual, expected, message) {
+    if (actual == expected) {
+        print("PASS: " + message);
+    } else {
+        print("FAIL: " + message + " (got " + to_string(actual) + ", want " + to_string(expected) + ")");
+        exit(1);
+    }
+}
+
+func assertListEq(actual, expected, message) {
+    if (to_string(actual) == to_string(expected)) {
+        print("PASS: " + message);
+    } else {
+        print("FAIL: " + message + " (got " + to_string(actual) + ", want " + to_string(expected) + ")");
+        exit(1);
+    }
+}
+
+func assertTrue(condition, message) {
+    if (condition) {
+        print("PASS: " + message);
+    } else {
+        print("FAIL: " + message);
+        exit(1);
+    }
+}
+
+assertListEq(zip([1, 2, 3], ["a", "b"]), [[1, "a"], [2, "b"]], "zip truncates to shorter");
+assertListEq(zip("ab", [10, 20, 30]), [["a", 10], ["b", 20]], "zip string with list");
+assertEq(len(zip([], [1])), 0, "zip with empty is empty");
+
+assertListEq(enumerate(["x", "y"]), [[0, "x"], [1, "y"]], "enumerate list");
+assertListEq(enumerate("hi"), [[0, "h"], [1, "i"]], "enumerate string");
+assertListEq(enumerate([]), [], "enumerate empty");
+
+let nums = [3, 1, 2];
+assertListEq(sorted(nums), [1, 2, 3], "sorted tensor literal");
+assertListEq(nums, [3, 1, 2], "sorted does not mutate input");
+
+let words = ["z" for q in ""];
+push(words, "pear");
+push(words, "apple");
+push(words, "fig");
+assertListEq(sorted(words), ["apple", "fig", "pear"], "sorted strings");
+assertListEq(words, ["pear", "apple", "fig"], "sorted leaves list order intact");
+
+assertListEq(sorted([]), [], "sorted empty");
+assertListEq(sorted([5]), [5], "sorted singleton");
+assertListEq(sorted("cab"), ["a", "b", "c"], "sorted string characters");
+
+// Globals compose with literals, ranges, and each other.
+assertListEq(sorted(range(5, 0, -1)), [1, 2, 3, 4, 5], "sorted of descending range");
+assertListEq(zip(range(3), enumerate("ab")), [[0, [0, "a"]], [1, [1, "b"]]], "zip of range and enumerate");
+
+print("All library global tests passed.");

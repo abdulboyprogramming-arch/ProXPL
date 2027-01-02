@@ -396,6 +396,101 @@ static Value native_col_sort(int argCount, Value* args) {
     return NIL_VAL;
 }
 
+
+// ---- Global sequence builtins (zip / enumerate / sorted) ----
+// Generic over lists, tensors, and strings via indexed access;
+// registered as globals in stdlib_core.c alongside range().
+
+static int seqLen(Value coll) {
+    if (IS_LIST(coll)) return AS_LIST(coll)->count;
+    if (IS_STRING(coll)) return AS_STRING(coll)->length;
+    if (IS_TENSOR(coll)) {
+        ObjTensor* t = AS_TENSOR(coll);
+        return t->data != NULL ? t->size : 0;
+    }
+    return -1;
+}
+
+static bool seqElement(Value coll, int i, Value* out) {
+    if (IS_LIST(coll)) {
+        ObjList* list = AS_LIST(coll);
+        if (i < 0 || i >= list->count) return false;
+        *out = list->items[i];
+        return true;
+    }
+    if (IS_STRING(coll)) {
+        ObjString* str = AS_STRING(coll);
+        if (i < 0 || i >= str->length) return false;
+        *out = OBJ_VAL(copyString(str->chars + i, 1));
+        return true;
+    }
+    if (IS_TENSOR(coll)) {
+        ObjTensor* t = AS_TENSOR(coll);
+        if (t->data == NULL || i < 0 || i >= t->size) return false;
+        *out = NUMBER_VAL(t->data[i]);
+        return true;
+    }
+    return false;
+}
+
+Value native_global_zip(int argCount, Value* args) {
+    if (argCount < 2) return NIL_VAL;
+    int la = seqLen(args[0]);
+    int lb = seqLen(args[1]);
+    if (la < 0 || lb < 0) return NIL_VAL;
+    int n = la < lb ? la : lb;
+    ObjList* result = newList();
+    push(&vm, OBJ_VAL(result));
+    for (int i = 0; i < n; i++) {
+        Value a, b;
+        seqElement(args[0], i, &a);
+        seqElement(args[1], i, &b);
+        ObjList* pair = newList();
+        push(&vm, OBJ_VAL(pair));
+        list_append(pair, a);
+        list_append(pair, b);
+        list_append(result, OBJ_VAL(pair));
+        pop(&vm);
+    }
+    return pop(&vm);
+}
+
+Value native_global_enumerate(int argCount, Value* args) {
+    if (argCount < 1) return NIL_VAL;
+    int n = seqLen(args[0]);
+    if (n < 0) return NIL_VAL;
+    ObjList* result = newList();
+    push(&vm, OBJ_VAL(result));
+    for (int i = 0; i < n; i++) {
+        Value v;
+        seqElement(args[0], i, &v);
+        ObjList* pair = newList();
+        push(&vm, OBJ_VAL(pair));
+        list_append(pair, NUMBER_VAL((double)i));
+        list_append(pair, v);
+        list_append(result, OBJ_VAL(pair));
+        pop(&vm);
+    }
+    return pop(&vm);
+}
+
+Value native_global_sorted(int argCount, Value* args) {
+    if (argCount < 1) return NIL_VAL;
+    int n = seqLen(args[0]);
+    if (n < 0) return NIL_VAL;
+    ObjList* result = newList();
+    push(&vm, OBJ_VAL(result));
+    for (int i = 0; i < n; i++) {
+        Value v;
+        seqElement(args[0], i, &v);
+        list_append(result, v);
+    }
+    if (result->count > 1) {
+        qsort(result->items, (size_t)result->count, sizeof(Value), compareProxValues);
+    }
+    return pop(&vm);
+}
+
 ObjModule* create_std_collections_module() {
     ObjString* name = copyString("std.native.collections", 22);
     push(&vm, OBJ_VAL(name));

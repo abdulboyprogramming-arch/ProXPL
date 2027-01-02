@@ -611,7 +611,14 @@ void registerStdLib(VM* pVM) {
     defineNative(pVM, "clock", native_clock);
     defineNative(pVM, "len", native_len);
     defineNative(pVM, "keys", native_keys);
-    { extern Value native_col_range(int, Value*); defineNative(pVM, "range", native_col_range); }
+    { extern Value native_col_range(int, Value*);
+      extern Value native_global_zip(int, Value*);
+      extern Value native_global_enumerate(int, Value*);
+      extern Value native_global_sorted(int, Value*);
+      defineNative(pVM, "range", native_col_range);
+      defineNative(pVM, "zip", native_global_zip);
+      defineNative(pVM, "enumerate", native_global_enumerate);
+      defineNative(pVM, "sorted", native_global_sorted); }
     defineNative(pVM, "values", native_values);
     defineNative(pVM, "$dict_get", native_dict_get);
     defineNative(pVM, "$for_items", native_for_items);
