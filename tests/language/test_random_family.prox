@@ -1,0 +1,116 @@
+// Regression tests for the random family: seed / random() /
+// randint() (pre-existing) and shuffle() / choice() (new).
+// Seeded sequences are reproducible within a process, which is
+// what these tests rely on (no cross-platform values asserted).
+
+func assertEq(actual, expected, message) {
+    if (actual == expected) {
+        print("PASS: " + message);
+    } else {
+        print("FAIL: " + message + " (got " + to_string(actual) + ", want " + to_string(expected) + ")");
+        exit(1);
+    }
+}
+
+func assertTrue(condition, message) {
+    if (condition) {
+        print("PASS: " + message);
+    } else {
+        print("FAIL: " + message);
+        exit(1);
+    }
+}
+
+func contains(list, item) {
+    for (v in list) {
+        if (v == item) { return true; }
+    }
+    return false;
+}
+
+// Seeded randint reproducibility (single draws and sequences)
+seed(42);
+let first = randint(1, 1000000);
+seed(42);
+assertEq(randint(1, 1000000), first, "seeded randint reproducible");
+
+func draws(n) {
+    let out = [];
+    let i = 0;
+    while (i < n) {
+        push(out, randint(1, 6));
+        i = i + 1;
+    }
+    return out;
+}
+seed(7);
+let seqA = draws(8);
+seed(7);
+let seqB = draws(8);
+assertEq(to_string(seqA), to_string(seqB), "seeded randint sequence reproducible");
+
+// Bounds: random() in [0, 1), randint within [lo, hi]
+seed(123);
+let inBounds = true;
+let i = 0;
+while (i < 200) {
+    let r = random();
+    if (r < 0 or r >= 1) { inBounds = false; }
+    let v = randint(3, 5);
+    if (v < 3 or v > 5) { inBounds = false; }
+    i = i + 1;
+}
+assertTrue(inBounds, "random/randint bounds over 200 draws");
+assertEq(randint(5, 5), 5, "randint degenerate range");
+
+// shuffle: in place, returns the same list, keeps the same elements
+func oneToFive() {
+    let xs = [];
+    push(xs, 1);
+    push(xs, 2);
+    push(xs, 3);
+    push(xs, 4);
+    push(xs, 5);
+    return xs;
+}
+func assertListPermutation(xs) {
+    assertEq(to_string(sorted(xs)), "[1, 2, 3, 4, 5]", "shuffle keeps the same elements");
+}
+
+seed(42);
+let a = oneToFive();
+let ret = shuffle(a);
+assertEq(ret == a, true, "shuffle returns its input");
+assertListPermutation(a);
+seed(42);
+let b = oneToFive();
+shuffle(b);
+assertEq(to_string(a), to_string(b), "seeded shuffle reproducible");
+
+seed(1);
+let emptyL = [];
+assertEq(to_string(shuffle(emptyL)), "[]", "shuffle empty list");
+let single = [];
+push(single, 9);
+assertEq(to_string(shuffle(single)), "[9]", "shuffle singleton");
+
+seed(42);
+let tens = [5, 4, 3, 2, 1];
+shuffle(tens);
+assertEq(to_string(sorted(tens)), "[1, 2, 3, 4, 5]", "tensor shuffle is a permutation");
+
+// choice: seeded reproducibility + membership + empty handling
+seed(9);
+let pick1 = choice(a);
+seed(9);
+let pick2 = choice(a);
+assertEq(pick1, pick2, "seeded choice reproducible");
+assertTrue(contains(a, pick1), "choice returns a member");
+assertEq(choice([]), null, "choice of empty list is null");
+assertEq(choice(""), null, "choice of empty string is null");
+let ch = choice("xyz");
+assertTrue(len(ch) == 1 and contains(["x", "y", "z"], ch), "choice of string is one character");
+let tchoice = choice([10, 20, 30]);
+assertTrue(tchoice == 10 or tchoice == 20 or tchoice == 30, "choice of tensor is a member");
+
+print("All random family tests passed.");

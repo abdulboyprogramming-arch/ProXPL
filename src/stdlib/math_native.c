@@ -242,6 +242,55 @@ static Value native_randint(int argCount, Value* args) {
     return NUMBER_VAL((double)randIntInclusive(min, max));
 }
 
+// shuffle(list) - in-place Fisher-Yates shuffle; returns the input.
+static Value native_shuffle(int argCount, Value* args) {
+    if (argCount < 1) return NIL_VAL;
+    if (IS_LIST(args[0])) {
+        ObjList* list = AS_LIST(args[0]);
+        for (int i = list->count - 1; i > 0; i--) {
+            int j = (int)randIntInclusive(0, i);
+            Value tmp = list->items[i];
+            list->items[i] = list->items[j];
+            list->items[j] = tmp;
+        }
+        return args[0];
+    }
+    if (IS_TENSOR(args[0])) {
+        ObjTensor* tensor = AS_TENSOR(args[0]);
+        if (tensor->data == NULL) return args[0];
+        for (int i = tensor->size - 1; i > 0; i--) {
+            int j = (int)randIntInclusive(0, i);
+            double tmp = tensor->data[i];
+            tensor->data[i] = tensor->data[j];
+            tensor->data[j] = tmp;
+        }
+        return args[0];
+    }
+    return NIL_VAL;
+}
+
+// choice(seq) - one uniformly drawn element, or null when empty.
+static Value native_choice(int argCount, Value* args) {
+    if (argCount < 1) return NIL_VAL;
+    if (IS_LIST(args[0])) {
+        ObjList* list = AS_LIST(args[0]);
+        if (list->count == 0) return NIL_VAL;
+        return list->items[(size_t)randIntInclusive(0, list->count - 1)];
+    }
+    if (IS_STRING(args[0])) {
+        ObjString* str = AS_STRING(args[0]);
+        if (str->length == 0) return NIL_VAL;
+        int i = (int)randIntInclusive(0, str->length - 1);
+        return OBJ_VAL(copyString(str->chars + i, 1));
+    }
+    if (IS_TENSOR(args[0])) {
+        ObjTensor* tensor = AS_TENSOR(args[0]);
+        if (tensor->data == NULL || tensor->size == 0) return NIL_VAL;
+        return NUMBER_VAL(tensor->data[(size_t)randIntInclusive(0, tensor->size - 1)]);
+    }
+    return NIL_VAL;
+}
+
 // seed(val)
 static Value native_seed(int argCount, Value* args) {
     if (argCount > 0 && IS_NUMBER(args[0])) {
@@ -387,6 +436,8 @@ ObjModule* create_std_math_module() {
     defineModuleFn(module, "random", native_random);
     defineModuleFn(module, "randint", native_randint);
     defineModuleFn(module, "seed", native_seed);
+    defineModuleFn(module, "shuffle", native_shuffle);
+    defineModuleFn(module, "choice", native_choice);
     defineModuleFn(module, "sigmoid", native_sigmoid);
     defineModuleFn(module, "relu", native_relu);
     defineModuleFn(module, "tanh", native_tanh);
@@ -418,6 +469,8 @@ void register_math_globals(VM* pVM) {
     defineNative(pVM, "random", native_random);
     defineNative(pVM, "randint", native_randint);
     defineNative(pVM, "seed", native_seed);
+    defineNative(pVM, "shuffle", native_shuffle);
+    defineNative(pVM, "choice", native_choice);
     defineNative(pVM, "sigmoid", native_sigmoid);
     defineNative(pVM, "relu", native_relu);
     defineNative(pVM, "tanh", native_tanh);
