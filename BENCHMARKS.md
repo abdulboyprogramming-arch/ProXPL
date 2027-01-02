@@ -11,14 +11,15 @@ as indicative, not cross-machine comparable. Reproduce with the same snippets
 
 | Benchmark | Time |
 | :--- | :--- |
-| `fib(28)` recursive calls | 38 ms |
-| 5M simple loop iterations | 206 ms |
+| `fib(28)` recursive calls | 37 ms (re-measured) |
+| 5M simple loop iterations | 331 ms (re-measured, `while` form) |
 | String concat loop, 20k appends (`s = s + "x"`) | 268 ms (quadratic — use StringBuilder) |
 | StringBuilder loop, 20k appends | **7 ms** |
 | List push 200k + indexed sum 200k | 22 ms |
-| Method calls (`inc`/`get`) x 200k | 27 ms |
-| Dict set+get 200k with `to_string(i)` keys | 191 ms (allocation-dominated) |
+| Method calls (`inc`/`get`) x 400k | 33 ms (re-measured; `OP_INVOKE` dispatch, no bound-method allocation) |
+| Dict set+get 200k with `to_string(i)` keys | 195 ms (re-measured; allocation-dominated) |
 | Closure calls x 500k | 36 ms |
+| Tail self-recursion x 2,000,000 deep | 86 ms (re-measured; O(1) stack via `OP_TAIL_CALL_SELF`) |
 
 Takeaways: numeric/loop throughput is interpreter-class competitive. The two
 known shape limits are quadratic immutable string concatenation (mitigated
