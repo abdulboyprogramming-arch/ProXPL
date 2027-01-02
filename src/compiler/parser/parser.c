@@ -2221,7 +2221,13 @@ static Expr *factor(Parser *p) {
 static Expr *unaryImpl(Parser *p, bool allowRange) {
   if (!enterDepth(p)) return createLiteralExpr(NULL_VAL, previous(p).line, 0);
   Expr *expr;
-  if (match(p, 1, TOKEN_AWAIT)) {
+  if (match(p, 1, TOKEN_TYPEOF)) {
+    Token op = previous(p);
+    Expr *operand = unaryImpl(p, false);
+    ExprList *typeArgs = createExprList();
+    appendExpr(typeArgs, operand);
+    expr = createCallExpr(createVariableExpr("type_of", op.line, 0), typeArgs, op.line, 0);
+  } else if (match(p, 1, TOKEN_AWAIT)) {
       Token op = previous(p);
       Expr *right = unaryImpl(p, false);
       expr = createAwaitExpr(right, op.line, 0);
@@ -2299,9 +2305,32 @@ static Expr *call(Parser *p) {
       }
       free(nameStr);
     } else if (match(p, 1, TOKEN_LEFT_BRACKET)) {
-      Expr *index = expression(p);
-      consume(p, TOKEN_RIGHT_BRACKET, "Expect ']'.");
-      expr = createIndexExpr(expr, index, previous(p).line, 0);
+      int bracketLine = previous(p).line;
+      Expr *sliceStart = NULL;
+      if (!check(p, TOKEN_COLON)) sliceStart = expression(p);
+      if (match(p, 1, TOKEN_COLON)) {
+        // Slice form: target[start:end:step] with any part omissible.
+        // Desugars to the $seq_slice native; nil marks omitted parts
+        // (the native applies Python-style defaults/clamping).
+        Expr *sliceEnd = NULL;
+        Expr *sliceStep = NULL;
+        if (!check(p, TOKEN_RIGHT_BRACKET) && !check(p, TOKEN_COLON)) {
+          sliceEnd = expression(p);
+        }
+        if (match(p, 1, TOKEN_COLON) && !check(p, TOKEN_RIGHT_BRACKET)) {
+          sliceStep = expression(p);
+        }
+        consume(p, TOKEN_RIGHT_BRACKET, "Expect ']' after slice.");
+        ExprList *sliceArgs = createExprList();
+        appendExpr(sliceArgs, expr);
+        appendExpr(sliceArgs, sliceStart ? sliceStart : createLiteralExpr(NIL_VAL, bracketLine, 0));
+        appendExpr(sliceArgs, sliceEnd ? sliceEnd : createLiteralExpr(NIL_VAL, bracketLine, 0));
+        appendExpr(sliceArgs, sliceStep ? sliceStep : createLiteralExpr(NIL_VAL, bracketLine, 0));
+        expr = createCallExpr(createVariableExpr("$seq_slice", bracketLine, 0), sliceArgs, bracketLine, 0);
+      } else {
+        consume(p, TOKEN_RIGHT_BRACKET, "Expect ']'.");
+        expr = createIndexExpr(expr, sliceStart, bracketLine, 0);
+      }
     } else if (match(p, 1, TOKEN_QUESTION_DOT)) {
       int line = previous(p).line;
       if (match(p, 1, TOKEN_LEFT_BRACKET)) {

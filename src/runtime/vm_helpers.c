@@ -207,6 +207,8 @@ static bool tryBuiltinMethod(VM* pVM, Value receiver, ObjString* name, int argCo
     nativeName = "$str_starts_with";
   } else if (IS_STRING(receiver) && strcmp(m, "endsWith") == 0) {
     nativeName = "$str_ends_with";
+  } else if (IS_STRING(receiver) && strcmp(m, "slice") == 0) {
+    nativeName = "$seq_slice";
   } else if (IS_LIST(receiver) && strcmp(m, "push") == 0) {
     nativeName = "push";
   } else if (IS_LIST(receiver) && strcmp(m, "pop") == 0) {

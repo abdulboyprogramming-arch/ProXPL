@@ -1,0 +1,100 @@
+// Regression tests for the indexing overhaul:
+//  * negative indices wrap Python-style for lists, tensors, strings
+//  * tensor index assignment (previously a generic runtime error)
+//  * slice syntax seq[start:end:step] with omitted bounds
+//  * string .slice(start[, end]) method
+//  * index/slice errors are catchable runtime errors
+
+func assertEq(actual, expected, message) {
+    if (actual == expected) {
+        print("PASS: " + message);
+    } else {
+        print("FAIL: " + message + " (got " + to_string(actual) + ", want " + to_string(expected) + ")");
+        exit(1);
+    }
+}
+
+func attempt(f) {
+    try {
+        f();
+        return false;
+    } catch (e) {
+        return true;
+    }
+}
+
+// ---- negative indexing (tensor literal) ----
+let xs = [10, 20, 30, 40, 50];
+assertEq(xs[-1], 50, "tensor[-1] is last");
+assertEq(xs[-5], 10, "tensor[-len] is first");
+assertEq(xs[-2], 40, "tensor[-2]");
+assertEq(attempt(func() { return xs[-6]; }), true, "tensor[-len-1] error caught");
+assertEq(attempt(func() { return xs[5]; }), true, "tensor[len] error caught");
+
+// ---- negative indexing (list from split) ----
+let words = split("a,b,c,d", ",");
+assertEq(words[-1], "d", "list[-1] is last");
+assertEq(words[-4], "a", "list[-len] is first");
+words[-1] = "dd";
+assertEq(words[3], "dd", "list negative assignment");
+
+// ---- negative indexing (string) ----
+let s = "abcdef";
+assertEq(s[-1], "f", "string[-1] is last char");
+assertEq(s[-6], "a", "string[-len] is first char");
+assertEq(attempt(func() { return s[-7]; }), true, "string[-len-1] error caught");
+
+// ---- tensor index assignment ----
+let t = [1, 2, 3, 4];
+t[0] = 42;
+t[-1] = 43;
+assertEq(to_string(t), "[42, 2, 3, 43]", "tensor assignment incl. negative");
+assertEq(attempt(func() { t[0] = "x"; return 0; }), true, "tensor string assignment rejected");
+assertEq(attempt(func() { t[9] = 1; return 0; }), true, "tensor assignment out of bounds caught");
+assertEq(attempt(func() { s[0] = "x"; return 0; }), true, "string assignment rejected (immutable)");
+
+// ---- ND tensor rows ----
+let m = [[1, 2], [3, 4], [5, 6]];
+assertEq(to_string(m[-1]), "[5, 6]", "ND tensor negative row");
+m[-1] = [9, 9];
+assertEq(to_string(m), "[[1, 2], [3, 4], [9, 9]]", "ND tensor row assignment");
+assertEq(attempt(func() { m[0] = [1]; return 0; }), true, "ND row shape mismatch caught");
+
+// ---- slices: tensor ----
+assertEq(to_string(xs[1:3]), "[20, 30]", "slice[1:3]");
+assertEq(to_string(xs[:2]), "[10, 20]", "slice[:2]");
+assertEq(to_string(xs[3:]), "[40, 50]", "slice[3:]");
+assertEq(to_string(xs[:]), "[10, 20, 30, 40, 50]", "slice[:]");
+assertEq(to_string(xs[-3:-1]), "[30, 40]", "slice[-3:-1]");
+assertEq(to_string(xs[::-1]), "[50, 40, 30, 20, 10]", "slice[::-1]");
+assertEq(to_string(xs[::2]), "[10, 30, 50]", "slice[::2]");
+assertEq(to_string(xs[3:0:-1]), "[40, 30, 20]", "slice[3:0:-1]");
+assertEq(to_string(xs[-100:100]), "[10, 20, 30, 40, 50]", "slice bounds clamp");
+assertEq(to_string(xs[2:2]), "[]", "empty slice");
+assertEq(to_string(xs[4:1]), "[]", "descending range with positive step is empty");
+assertEq(attempt(func() { return xs[::0]; }), true, "zero step error caught");
+assertEq(attempt(func() { return xs["a":2]; }), true, "non-integer bound error caught");
+
+// slices do not alias the source
+let part = xs[0:2];
+part[0] = -1;
+assertEq(xs[0], 10, "slice is a copy");
+
+// ---- slices: list and string ----
+assertEq(to_string(words[1:3]), "[\"b\", \"c\"]", "list slice");
+assertEq(to_string(words[::-1]), "[\"dd\", \"c\", \"b\", \"a\"]", "list reversed slice");
+assertEq(to_string(s[1:4]), "bcd", "string slice");
+assertEq(to_string(s[-2:]), "ef", "string negative slice");
+assertEq(to_string(s[::-1]), "fedcba", "string reversed slice");
+assertEq(to_string(s[10:20]), "", "string slice clamps to empty");
+
+// ---- string .slice method ----
+assertEq("abcdef".slice(2), "cdef", "string.slice(2)");
+assertEq("abcdef".slice(-3, -1), "de", "string.slice(-3, -1)");
+assertEq("abcdef".slice(0, 99), "abcdef", "string.slice clamps end");
+
+// ---- ND tensor slice operates on the first axis ----
+assertEq(to_string(m[0:2]), "[[1, 2], [3, 4]]", "ND tensor slice keeps rows");
+assertEq(to_string(m[::-1]), "[[9, 9], [3, 4], [1, 2]]", "ND tensor reversed slice");
+
+print("All indexing/slice tests passed.");

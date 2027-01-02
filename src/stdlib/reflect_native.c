@@ -76,3 +76,9 @@ ObjModule* create_std_reflect_module() {
     pop(&vm);
     return module;
 }
+
+// Global alias so `type_of(x)` (and the `typeof x` operator, which
+// the parser desugars to it) work without importing reflect.
+Value native_global_type_of(int argCount, Value* args) {
+    return native_type_of(argCount, args);
+}

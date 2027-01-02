@@ -550,6 +550,8 @@ void registerStdLib(VM* pVM) {
     ObjModule* reflectMod = create_std_reflect_module();
     registerModule(pVM, "std.native.reflect", reflectMod);
     registerModule(pVM, "std.reflect", reflectMod);
+    { extern Value native_global_type_of(int, Value*);
+      defineNative(pVM, "type_of", native_global_type_of); }
 
     ObjModule* bufMod = create_std_buffer_module();
     registerModule(pVM, "std.native.buffer", bufMod);
@@ -700,10 +702,12 @@ void registerStdLib(VM* pVM) {
       extern Value native_global_zip(int, Value*);
       extern Value native_global_enumerate(int, Value*);
       extern Value native_global_sorted(int, Value*);
+      extern Value native_seq_slice(int, Value*);
       defineNative(pVM, "range", native_col_range);
       defineNative(pVM, "zip", native_global_zip);
       defineNative(pVM, "enumerate", native_global_enumerate);
-      defineNative(pVM, "sorted", native_global_sorted); }
+      defineNative(pVM, "sorted", native_global_sorted);
+      defineNative(pVM, "$seq_slice", native_seq_slice); }
     defineNative(pVM, "values", native_values);
     defineNative(pVM, "$dict_get", native_dict_get);
     defineNative(pVM, "$dict_items", native_dict_items);

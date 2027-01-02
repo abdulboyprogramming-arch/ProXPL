@@ -10,6 +10,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <stdint.h>
+#include <limits.h>
 
 #include "../../include/common.h"
 #include "../../include/vm.h"
@@ -612,6 +613,131 @@ static bool seqElement(Value coll, int i, Value* out) {
         return true;
     }
     return false;
+}
+
+
+// ---------- $seq_slice(seq, start, end, step) ----------
+// Backs slice syntax seq[start:end:step] (parser-desugared) and the
+// string .slice() method. Python semantics: omitted bounds take
+// direction-dependent defaults, negative bounds wrap once, bounds
+// clamp into range, negative steps walk backwards. NOTE: this is
+// deliberately different from Collections.slice (legacy clamped
+// semantics, negatives become 0) - see std/lib/collections.prox.
+static bool sliceBoundToInt(Value v, int* out) {
+    if (!IS_NUMBER(v)) return false;
+    double d = AS_NUMBER(v);
+    if (!isfinite(d) || d < (double)INT_MIN || d > (double)INT_MAX) return false;
+    *out = (int)d;
+    return true;
+}
+
+static int sliceNormalizeBound(int value, int len, int lo, int hi) {
+    if (value < 0) value += len;
+    if (value < lo) value = lo;
+    if (value > hi) value = hi;
+    return value;
+}
+
+Value native_seq_slice(int argCount, Value* args) {
+    if (argCount < 1) return NIL_VAL;
+    int len = -1;
+    int kind = -1; // 0 list, 1 string, 2 tensor
+    ObjTensor* tensor = NULL;
+    int axisLen = 0;
+    int stride = 0;
+    if (IS_LIST(args[0])) {
+        len = AS_LIST(args[0])->count;
+        kind = 0;
+    } else if (IS_STRING(args[0])) {
+        len = AS_STRING(args[0])->length;
+        kind = 1;
+    } else if (IS_TENSOR(args[0])) {
+        tensor = AS_TENSOR(args[0]);
+        axisLen = (tensor->dimCount > 0 && tensor->dims != NULL) ? tensor->dims[0] : 0;
+        stride = (axisLen > 0 && tensor->data != NULL) ? tensor->size / axisLen : 0;
+        len = axisLen;
+        kind = 2;
+    } else {
+        runtimeError(&vm, "Slice target must be a list, tensor, or string.");
+        return NIL_VAL;
+    }
+
+    int step = 1;
+    if (argCount >= 4 && !IS_NULL(args[3])) {
+        if (!sliceBoundToInt(args[3], &step)) {
+            runtimeError(&vm, "Slice step must be an integer.");
+            return NIL_VAL;
+        }
+        if (step == 0) {
+            runtimeError(&vm, "Slice step cannot be zero.");
+            return NIL_VAL;
+        }
+    }
+    int lo = step > 0 ? 0 : -1;
+    int hi = step > 0 ? len : len - 1;
+    int start = step > 0 ? 0 : len - 1;
+    int end = step > 0 ? len : -1;
+    if (argCount >= 2 && !IS_NULL(args[1])) {
+        int v;
+        if (!sliceBoundToInt(args[1], &v)) {
+            runtimeError(&vm, "Slice bounds must be integers.");
+            return NIL_VAL;
+        }
+        start = sliceNormalizeBound(v, len, lo, hi);
+    }
+    if (argCount >= 3 && !IS_NULL(args[2])) {
+        int v;
+        if (!sliceBoundToInt(args[2], &v)) {
+            runtimeError(&vm, "Slice bounds must be integers.");
+            return NIL_VAL;
+        }
+        end = sliceNormalizeBound(v, len, lo, hi);
+    }
+
+    int count = 0;
+    for (int i = start; step > 0 ? (i < end) : (i > end); i += step) count++;
+
+    if (kind == 1) {
+        ObjString* str = AS_STRING(args[0]);
+        if (count == 0) return OBJ_VAL(copyString("", 0));
+        char* buf = (char*)malloc((size_t)count);
+        if (buf == NULL) return NIL_VAL;
+        int k = 0;
+        for (int i = start; step > 0 ? (i < end) : (i > end); i += step) buf[k++] = str->chars[i];
+        ObjString* result = copyString(buf, count);
+        free(buf);
+        return OBJ_VAL(result);
+    }
+    if (kind == 2) {
+        int dimCount = tensor->dimCount > 0 ? tensor->dimCount : 1;
+        int* rdims = (int*)malloc(sizeof(int) * (size_t)dimCount);
+        if (rdims == NULL) return NIL_VAL;
+        for (int i = 0; i < dimCount; i++) rdims[i] = tensor->dims != NULL ? tensor->dims[i] : 0;
+        rdims[0] = count;
+        double* data = NULL;
+        if (count > 0 && stride > 0) {
+            data = (double*)malloc(sizeof(double) * (size_t)count * (size_t)stride);
+            if (data == NULL) { free(rdims); return NIL_VAL; }
+            int k = 0;
+            for (int i = start; step > 0 ? (i < end) : (i > end); i += step) {
+                memcpy(data + k * stride, tensor->data + i * stride, sizeof(double) * (size_t)stride);
+                k++;
+            }
+        }
+        ObjTensor* result = newTensor(dimCount, rdims, data);
+        free(rdims);
+        free(data);
+        return OBJ_VAL(result);
+    }
+    // list
+    ObjList* result = newList();
+    push(&vm, OBJ_VAL(result));
+    for (int i = start; step > 0 ? (i < end) : (i > end); i += step) {
+        Value item = NIL_VAL;
+        seqElement(args[0], i, &item);
+        list_append(result, item);
+    }
+    return pop(&vm);
 }
 
 Value native_global_zip(int argCount, Value* args) {

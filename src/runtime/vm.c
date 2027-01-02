@@ -436,6 +436,15 @@ static inline bool doubleToIntChecked(double d, int* out) {
     return true;
 }
 
+// Python-style negative indexing: -1 is the last element, -len the
+// first. Returns false when the (wrapped) index is out of range.
+static inline bool normalizeSequenceIndex(int index, int length, int* out) {
+    int wrapped = index < 0 ? index + length : index;
+    if (wrapped < 0 || wrapped >= length) return false;
+    *out = wrapped;
+    return true;
+}
+
 static inline bool doubleToBitU32Checked(double d, uint32_t* out) {
     if (!isfinite(d)) return false;
     double rem = fmod(trunc(d), 4294967296.0);
@@ -809,7 +818,7 @@ static InterpretResult runExImpl(VM* pvm, int targetFrameCount) {
               return INTERPRET_RUNTIME_ERROR;
           }
           ObjList* list = AS_LIST(targetVal);
-          if (index < 0 || index >= list->count) {
+          if (!normalizeSequenceIndex(index, list->count, &index)) {
               STORE_FRAME();
               runtimeError(pvm, "List index out of bounds.");
               return INTERPRET_RUNTIME_ERROR;
@@ -838,7 +847,7 @@ static InterpretResult runExImpl(VM* pvm, int targetFrameCount) {
               return INTERPRET_RUNTIME_ERROR;
           }
           ObjTensor* t = AS_TENSOR(targetVal);
-          if (t->dimCount <= 0 || t->dims == NULL || index < 0 || index >= t->dims[0]) {
+          if (t->dimCount <= 0 || t->dims == NULL || !normalizeSequenceIndex(index, t->dims[0], &index)) {
               STORE_FRAME();
               runtimeError(pvm, "Tensor index out of bounds.");
               return INTERPRET_RUNTIME_ERROR;
@@ -866,7 +875,7 @@ static InterpretResult runExImpl(VM* pvm, int targetFrameCount) {
               return INTERPRET_RUNTIME_ERROR;
           }
           ObjString* str = AS_STRING(targetVal);
-          if (index < 0 || index >= str->length) {
+          if (!normalizeSequenceIndex(index, str->length, &index)) {
               STORE_FRAME();
               runtimeError(pvm, "String index out of bounds.");
               return INTERPRET_RUNTIME_ERROR;
@@ -909,7 +918,7 @@ static InterpretResult runExImpl(VM* pvm, int targetFrameCount) {
               return INTERPRET_RUNTIME_ERROR;
           }
           ObjList* list = AS_LIST(targetVal);
-          if (index < 0 || index >= list->count) {
+          if (!normalizeSequenceIndex(index, list->count, &index)) {
               STORE_FRAME();
               runtimeError(pvm, "List index out of bounds.");
               return INTERPRET_RUNTIME_ERROR;
@@ -928,6 +937,49 @@ static InterpretResult runExImpl(VM* pvm, int targetFrameCount) {
           tableSet(&dict->items, AS_STRING(indexVal), value);
           stackTop -= 3;
           PUSH(value);
+      } else if (IS_TENSOR(targetVal)) {
+          int index = 0;
+          if (!IS_NUMBER(indexVal) || !doubleToIntChecked(AS_NUMBER(indexVal), &index)) {
+              STORE_FRAME();
+              runtimeError(pvm, "Tensor index must be a finite integer number.");
+              return INTERPRET_RUNTIME_ERROR;
+          }
+          ObjTensor* t = AS_TENSOR(targetVal);
+          if (t->dimCount <= 0 || t->dims == NULL || t->data == NULL || !normalizeSequenceIndex(index, t->dims[0], &index)) {
+              STORE_FRAME();
+              runtimeError(pvm, "Tensor index out of bounds.");
+              return INTERPRET_RUNTIME_ERROR;
+          }
+          int stride = t->size / t->dims[0];
+          if (t->dimCount == 1) {
+              if (!IS_NUMBER(value)) {
+                  STORE_FRAME();
+                  runtimeError(pvm, "Tensor elements must be numbers.");
+                  return INTERPRET_RUNTIME_ERROR;
+              }
+              t->data[index] = AS_NUMBER(value);
+          } else {
+              bool shapeOk = IS_TENSOR(value);
+              ObjTensor* sub = shapeOk ? AS_TENSOR(value) : NULL;
+              if (shapeOk) {
+                  shapeOk = sub->dimCount == t->dimCount - 1 && sub->data != NULL && sub->size == stride;
+                  for (int i = 0; shapeOk && i < sub->dimCount; i++) {
+                      if (sub->dims[i] != t->dims[i + 1]) shapeOk = false;
+                  }
+              }
+              if (!shapeOk) {
+                  STORE_FRAME();
+                  runtimeError(pvm, "Tensor slice assignment expects a tensor of matching shape.");
+                  return INTERPRET_RUNTIME_ERROR;
+              }
+              memmove(t->data + index * stride, sub->data, sizeof(double) * (size_t)stride);
+          }
+          stackTop -= 3;
+          PUSH(value);
+      } else if (IS_STRING(targetVal)) {
+          STORE_FRAME();
+          runtimeError(pvm, "Strings are immutable and cannot be assigned by index.");
+          return INTERPRET_RUNTIME_ERROR;
       } else if (IS_INSTANCE(targetVal)) {
           STORE_FRAME();
           if (checkInstanceOperator(pvm, targetVal, "operator[]=")) {
