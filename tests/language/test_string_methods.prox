@@ -1,9 +1,11 @@
 // Regression tests for StringUtils method dispatch:
 //   "a,b,c".split(",")   "abc".reverse()
 // After `use std.lib.str;`, string method calls not in the core
-// built-in set (upper/lower/trim/len) dispatch to the matching
-// StringUtils static method with the receiver as first argument.
-// Without the import, unknown methods are catchable errors.
+// built-in set (upper/lower/trim/len/split/contains/indexOf/
+// replace/startsWith/endsWith -- see test_string_builtin_dispatch)
+// dispatch to the matching StringUtils static method with the
+// receiver as first argument. StringUtils-only methods (reverse)
+// still require the import; without it they are catchable errors.
 
 func assertEq(actual, expected, message) {
     if (actual == expected) {
@@ -23,10 +25,11 @@ func assertTrue(condition, message) {
     }
 }
 
-// Before importing std.lib.str, split is not available.
+// Before importing std.lib.str, StringUtils-only methods such
+// as reverse are not available (split moved to the core set).
 let preMsg = "";
 try {
-    let parts = "a,b".split(",");
+    let rev = "abc".reverse();
 } catch (e) {
     preMsg = e;
 }
