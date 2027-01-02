@@ -1,0 +1,26 @@
+// bench_slice_index.prox - slice syntax, negative indexing, and
+// string slicing throughput. Prints a deterministic checksum so
+// output changes are visible across runs/machines.
+
+let xs = [];
+let i = 0;
+while (i < 1000) {
+    push(xs, i);
+    i = i + 1;
+}
+let s = "abcdefghijklmnopqrstuvwxyz0123456789";
+let sum = 0;
+let r = 0;
+while (r < 2000) {
+    let part = xs[100:200];
+    sum = sum + part[0] + part[-1] + part[50];
+    let rev = xs[::-1];
+    sum = sum + rev[0] + rev[-1];
+    let stepped = xs[::37];
+    sum = sum + len(stepped) + stepped[-1];
+    let spart = s.slice(4, 19);
+    sum = sum + len(spart);
+    if (s[10] == "k") { sum = sum + 1; }
+    r = r + 1;
+}
+print("checksum: " + to_string(sum));

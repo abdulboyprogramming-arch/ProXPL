@@ -121,3 +121,11 @@ foreach(TEST_FILE ${ROOT_PROX_TESTS})
         ENVIRONMENT "PATH=$<TARGET_FILE_DIR:proxpl>;$ENV{PATH}"
     )
 endforeach()
+
+# --- 7. Formatter operator-spacing regression (script-driven) ---
+add_test(NAME "FmtOperatorSpacing"
+         COMMAND "${CMAKE_COMMAND}"
+                 "-DPROXPL=$<TARGET_FILE:proxpl>"
+                 "-DWORKDIR=${CMAKE_CURRENT_BINARY_DIR}"
+                 -P "${CMAKE_CURRENT_SOURCE_DIR}/fmt_operator_spacing.cmake")
+set_tests_properties("FmtOperatorSpacing" PROPERTIES LABELS "formatter;script" TIMEOUT 10)

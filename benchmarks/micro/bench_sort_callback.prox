@@ -1,0 +1,30 @@
+// bench_sort_callback.prox - sorting with ProXPL closure
+// callbacks (keyed sorted, Collections.sortBy with a closure key,
+// and map with a closure). Prints a deterministic checksum.
+
+use std.lib.collections;
+
+let xs = [];
+let i = 0;
+while (i < 500) {
+    push(xs, 500 - i);
+    i = i + 1;
+}
+let sum = 0;
+let r = 0;
+while (r < 10) {
+    let byKey = sorted(xs, func(v) { return 0 - v; });
+    sum = sum + byKey[0] + byKey[-1];
+    let byLen = [];
+    let j = 0;
+    while (j < 200) {
+        push(byLen, 200 - j);
+        j = j + 1;
+    }
+    byLen.sortBy(func(v) { return len(to_string(v)); });
+    sum = sum + byLen[0] + byLen[-1];
+    let mapped = Collections.map(xs, func(v) { return v * 2; });
+    sum = sum + mapped[0] + mapped[-1];
+    r = r + 1;
+}
+print("checksum: " + to_string(sum));

@@ -188,10 +188,10 @@ run_prox_test() {
     # Run test with 10-second timeout (providing newline to stdin so interactive input() does not hang)
     set +e
     if command -v timeout &>/dev/null; then
-        output="$(printf "\n" | timeout 10s "${PROXPL_BIN}" "${test_file}" ${http_port} 2>&1)"
+        output="$(timeout 10s "${PROXPL_BIN}" "${test_file}" ${http_port} 2>&1 < <(printf "\n"))"
         exit_code=$?
     else
-        output="$(printf "\n" | "${PROXPL_BIN}" "${test_file}" ${http_port} 2>&1)"
+        output="$("${PROXPL_BIN}" "${test_file}" ${http_port} 2>&1 < <(printf "\n"))"
         exit_code=$?
     fi
     set -e

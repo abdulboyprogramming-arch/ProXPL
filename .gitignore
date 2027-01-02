@@ -37,6 +37,7 @@ CMakeUserPresets.json
 cmake_install.cmake
 Makefile
 *.cmake
+!tests/fmt_operator_spacing.cmake
 
 # ============================================
 # Python Artifacts (for future reference)

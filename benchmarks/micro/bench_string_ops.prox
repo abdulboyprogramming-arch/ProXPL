@@ -1,0 +1,20 @@
+// bench_string_ops.prox - import-free string receiver methods
+// (contains/replace/startsWith/slice/split/indexOf) throughput.
+// Prints a deterministic checksum.
+
+let s = "The quick brown fox jumps over the lazy dog 0123456789";
+let hits = 0;
+let total = 0;
+let i = 0;
+while (i < 5000) {
+    if (s.contains("fox")) { hits = hits + 1; }
+    let part = s.slice(4, 19);
+    total = total + len(part);
+    let rep = s.replace("fox", "cat");
+    if (rep.startsWith("The")) { hits = hits + 1; }
+    if (s.indexOf("dog") == 40) { hits = hits + 1; }
+    let words = s.split(" ");
+    total = total + len(words);
+    i = i + 1;
+}
+print("checksum: " + to_string(hits) + "/" + to_string(total));
