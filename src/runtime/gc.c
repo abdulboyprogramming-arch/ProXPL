@@ -164,6 +164,7 @@ static void blackenObject(VM* pvm, Obj* object) {
         case OBJ_CLASS: {
             struct ObjClass* klass = (struct ObjClass*)object;
             markObject(pvm, (Obj*)klass->name);
+            if (klass->superclass != NULL) markObject(pvm, (Obj*)klass->superclass);
             markTable(pvm, &klass->methods);
             for (int i = 0; i < klass->interfaceCount; i++) {
                 markValue(pvm, klass->interfaces[i]);

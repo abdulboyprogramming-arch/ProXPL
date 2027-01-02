@@ -170,6 +170,7 @@ typedef struct ObjInterface {
 struct ObjClass {
   Obj obj;
   ObjString *name;
+  struct ObjClass *superclass; // set by OP_INHERIT; NULL for roots
   Table methods;
   int interfaceCount;
   Value *interfaces; 

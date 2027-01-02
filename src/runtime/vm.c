@@ -2283,6 +2283,7 @@ static InterpretResult runExImpl(VM* pvm, int targetFrameCount) {
       ObjClass* subclass = AS_CLASS(stackTop[-1]);
       STORE_FRAME();
       tableAddAll(&AS_CLASS(superclass)->methods, &subclass->methods);
+      subclass->superclass = AS_CLASS(superclass); // retained for `is` checks
       stackTop--; // Pop subclass, keep superclass
       DISPATCH();
   }

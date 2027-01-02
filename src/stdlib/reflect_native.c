@@ -5,6 +5,7 @@
 //   Copyright © 2025. ProXentix India Pvt. Ltd.  All rights reserved.
 // --------------------------------------------------
 
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -82,3 +83,63 @@ ObjModule* create_std_reflect_module() {
 Value native_global_type_of(int argCount, Value* args) {
     return native_type_of(argCount, args);
 }
+
+// $type_is(value, "Name") - backs the `is` / `is not` operators.
+// Primitive names map to runtime type checks (int requires an
+// integral number; float/number accept any number); any other name
+// is treated as a class name and matched against the instance's
+// class hierarchy (or the class's own hierarchy for class values).
+static bool typeNameEq(ObjString* s, const char* lit) {
+    size_t n = strlen(lit);
+    return s->length == (int)n && memcmp(s->chars, lit, n) == 0;
+}
+
+static bool classChainMatches(struct ObjClass* klass, ObjString* name) {
+    int guard = 0;
+    while (klass != NULL && guard++ < 10000) {
+        if (klass->name != NULL && typeNameEq(klass->name, name->chars)) return true;
+        klass = klass->superclass;
+    }
+    return false;
+}
+
+Value native_global_type_is(int argCount, Value* args) {
+    if (argCount < 2 || !IS_STRING(args[1])) return BOOL_VAL(false);
+    Value v = args[0];
+    ObjString* name = AS_STRING(args[1]);
+
+    if (typeNameEq(name, "int")) {
+        return BOOL_VAL(IS_NUMBER(v) && isfinite(AS_NUMBER(v)) &&
+                        trunc(AS_NUMBER(v)) == AS_NUMBER(v));
+    }
+    if (typeNameEq(name, "float") || typeNameEq(name, "number")) {
+        return BOOL_VAL(IS_NUMBER(v));
+    }
+    if (typeNameEq(name, "string") || typeNameEq(name, "str")) {
+        return BOOL_VAL(IS_STRING(v));
+    }
+    if (typeNameEq(name, "bool")) return BOOL_VAL(IS_BOOL(v));
+    if (typeNameEq(name, "null")) return BOOL_VAL(IS_NULL(v));
+    if (typeNameEq(name, "list")) return BOOL_VAL(IS_LIST(v));
+    if (typeNameEq(name, "tensor")) return BOOL_VAL(IS_TENSOR(v));
+    if (typeNameEq(name, "dict") || typeNameEq(name, "dictionary")) {
+        return BOOL_VAL(IS_DICTIONARY(v));
+    }
+    if (typeNameEq(name, "function")) {
+        return BOOL_VAL(IS_CLOSURE(v) || IS_FUNCTION(v) || IS_NATIVE(v) ||
+                        IS_BOUND_METHOD(v));
+    }
+    if (typeNameEq(name, "native")) return BOOL_VAL(IS_NATIVE(v));
+    if (typeNameEq(name, "class")) return BOOL_VAL(IS_CLASS(v));
+    if (typeNameEq(name, "module")) return BOOL_VAL(IS_MODULE(v));
+    if (typeNameEq(name, "object")) return BOOL_VAL(IS_OBJ(v));
+
+    if (IS_INSTANCE(v)) {
+        return BOOL_VAL(classChainMatches(AS_INSTANCE(v)->klass, name));
+    }
+    if (IS_CLASS(v)) {
+        return BOOL_VAL(classChainMatches(AS_CLASS(v), name));
+    }
+    return BOOL_VAL(false);
+}
+

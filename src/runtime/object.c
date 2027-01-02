@@ -287,6 +287,7 @@ ObjUpvalue *newUpvalue(Value *slot) {
 struct ObjClass *newClass(ObjString *name) {
   struct ObjClass *klass = ALLOCATE_OBJ(struct ObjClass, OBJ_CLASS);
   klass->name = name;
+  klass->superclass = NULL;
   initTable(&klass->methods);
   klass->interfaceCount = 0;
   klass->interfaces = NULL;

@@ -1,0 +1,152 @@
+// Regression tests for operator completeness:
+//  * prefix/postfix ++ and -- on variables, properties, indices
+//    (numbers only; non-numeric targets error without mutating)
+//  * `is` / `is not` type-test operator (primitives + class hierarchy)
+//  * assert(cond[, message]) builtin (catchable, language truthiness)
+
+func assertEq(actual, expected, message) {
+    if (actual == expected) {
+        print("PASS: " + message);
+    } else {
+        print("FAIL: " + message + " (got " + to_string(actual) + ", want " + to_string(expected) + ")");
+        exit(1);
+    }
+}
+
+func attempt(f) {
+    try {
+        f();
+        return false;
+    } catch (e) {
+        return true;
+    }
+}
+
+// ---- ++ / -- on variables ----
+let i = 5;
+assertEq(i++, 5, "postfix returns old value");
+assertEq(i, 6, "postfix increments");
+assertEq(++i, 7, "prefix returns new value");
+assertEq(i, 7, "prefix increments");
+assertEq(i--, 7, "postfix decrement returns old");
+assertEq(--i, 5, "prefix decrement returns new");
+i++;
+++i;
+assertEq(i, 7, "statement forms update in place");
+let f = 2.5;
+assertEq(f++, 2.5, "float postfix");
+assertEq(++f, 4.5, "float prefix");
+
+// ---- ++ / -- in for headers ----
+let sum = 0;
+for (let k = 0; k < 5; k++) { sum = sum + k; }
+assertEq(sum, 10, "for-loop k++");
+let down = 10;
+for (let k = 0; k < 3; k++) { down--; }
+assertEq(down, 7, "for-body j--");
+
+// ---- ++ / -- on indices and fields ----
+let xs = [10, 20, 30];
+assertEq(xs[1]++, 20, "index postfix returns old");
+assertEq(xs[1], 21, "index postfix stores");
+assertEq(++xs[-1], 31, "index prefix with negative index");
+assertEq(xs[0]--, 10, "index decrement");
+
+class Counter {
+    let n = 0;
+    bump() { this.n++; return this.n; }
+    peek() { return this.n; }
+}
+let c = new Counter();
+assertEq(c.bump(), 1, "field++ inside method");
+assertEq(c.peek(), 1, "field value after bump");
+assertEq(c.n++, 1, "field postfix from outside");
+assertEq(c.n, 2, "field postfix stores");
+
+// ---- ++ / -- error cases (catchable, no mutation on type error) ----
+let s = "abc";
+assertEq(attempt(func() { s++; return 0; }), true, "string++ is a runtime error");
+assertEq(s, "abc", "failed increment does not mutate");
+assertEq(attempt(func() { return undefinedVar++; }), true, "undefined variable increment caught");
+let small = [1, 2];
+assertEq(attempt(func() { small[9]++; return 0; }), true, "out-of-bounds index increment caught");
+
+// ---- is / is not: primitives ----
+assertEq(5 is int, true, "int literal is int");
+assertEq(5.5 is int, false, "fraction is not int");
+assertEq(-3 is int, true, "negative is int");
+assertEq(5.5 is float, true, "fraction is float");
+assertEq(5 is float, true, "any number is float");
+assertEq(5 is number, true, "number");
+assertEq("s" is number, false, "string is not number");
+assertEq("s" is string, true, "string");
+assertEq("s" is str, true, "str alias");
+assertEq(true is bool, true, "bool");
+assertEq(null is null, true, "null");
+assertEq(0 is null, false, "zero is not null");
+assertEq(split("a", ",") is list, true, "list");
+assertEq([1, 2] is tensor, true, "tensor");
+assertEq({"a": 1} is dict, true, "dict");
+assertEq(len is function, true, "native is function");
+assertEq((func() { return 1; }) is function, true, "closure is function");
+assertEq(5 is not string, true, "is not negates (true case)");
+assertEq(5 is not int, false, "is not negates (false case)");
+assertEq("s" is not int, true, "is not on mismatch");
+assertEq(5 is int == true, true, "is binds tighter than ==");
+let typed = 42;
+if (typed is int) {
+    assertEq(typed is string, false, "if-branch type narrowing check");
+} else {
+    assertEq(true, false, "if-branch taken for int");
+}
+
+// ---- is: class hierarchy ----
+class Animal {
+    let legs = 4;
+    speak() { return "..."; }
+}
+class Dog extends Animal {
+    speak() { return "woof"; }
+}
+class Puppy extends Dog {
+}
+let d = new Dog();
+let p = new Puppy();
+assertEq(d is Dog, true, "instance is own class");
+assertEq(d is Animal, true, "instance is superclass");
+assertEq(p is Animal, true, "grandchild is grandparent class");
+assertEq(d is Puppy, false, "instance is not subclass");
+assertEq(Dog is Dog, true, "class value is itself");
+assertEq(Dog is Animal, true, "class value is its superclass");
+assertEq(Dog is class, true, "class keyword as type name");
+assertEq(d is not Animal, false, "is not with hierarchy");
+
+// GC churn: superclass must stay alive through the subclass.
+let churn = 0;
+let ci = 0;
+while (ci < 300) {
+    let junk = {"k": [ci, ci + 1, "s" + to_string(ci)]};
+    churn = churn + junk["k"][0];
+    ci = ci + 1;
+}
+assertEq(d is Animal, true, "hierarchy survives GC churn");
+assertEq(d.speak(), "woof", "methods survive GC churn");
+
+// ---- assert ----
+assertEq(assert(true), null, "assert(true) passes and returns null");
+assertEq(assert(1 == 1, "math works"), null, "assert with message passes");
+assertEq(assert(0), null, "assert uses language truthiness (0 is truthy)");
+assertEq(attempt(func() { assert(false); return 0; }), true, "assert(false) is catchable");
+assertEq(attempt(func() { assert(1 == 2, "one is not two"); return 0; }), true, "assert with message is catchable");
+assertEq(attempt(func() { assert(null); return 0; }), true, "assert(null) fails");
+
+// assert message reaches the catch variable
+let caughtMsg = "";
+try {
+    assert(false, "boom-marker");
+} catch (e) {
+    caughtMsg = e;
+}
+assertEq(caughtMsg == "Assertion failed: boom-marker", true, "assert message in catch variable");
+
+print("All operator tests passed.");

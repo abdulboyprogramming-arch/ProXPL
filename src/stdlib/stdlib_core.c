@@ -357,6 +357,30 @@ static Value native_dict_clear(int argCount, Value* args) {
 }
 
 
+
+// $incdec(value, delta) - backs ++/-- desugaring. Validates before
+// any store happens, so a non-numeric target errors cleanly.
+static Value native_incdec(int argCount, Value* args) {
+    if (argCount < 2 || !IS_NUMBER(args[0]) || !IS_NUMBER(args[1])) {
+        runtimeError(&vm, "Increment/decrement requires a number.");
+        return NIL_VAL;
+    }
+    return NUMBER_VAL(AS_NUMBER(args[0]) + AS_NUMBER(args[1]));
+}
+
+// assert(cond[, message]) - catchable runtime error when cond is
+// falsey (only null and false are falsey, matching `if`).
+static Value native_assert(int argCount, Value* args) {
+    if (argCount < 1 || isFalsey(args[0])) {
+        if (argCount >= 2 && IS_STRING(args[1])) {
+            runtimeError(&vm, "Assertion failed: %s", AS_STRING(args[1])->chars);
+        } else {
+            runtimeError(&vm, "Assertion failed.");
+        }
+    }
+    return NIL_VAL;
+}
+
 static Value native_str_starts_with(int argCount, Value* args) {
     if (argCount < 2 || !IS_STRING(args[0]) || !IS_STRING(args[1])) return BOOL_VAL(false);
     ObjString* s = AS_STRING(args[0]);
@@ -551,7 +575,9 @@ void registerStdLib(VM* pVM) {
     registerModule(pVM, "std.native.reflect", reflectMod);
     registerModule(pVM, "std.reflect", reflectMod);
     { extern Value native_global_type_of(int, Value*);
-      defineNative(pVM, "type_of", native_global_type_of); }
+      extern Value native_global_type_is(int, Value*);
+      defineNative(pVM, "type_of", native_global_type_of);
+      defineNative(pVM, "$type_is", native_global_type_is); }
 
     ObjModule* bufMod = create_std_buffer_module();
     registerModule(pVM, "std.native.buffer", bufMod);
@@ -724,6 +750,8 @@ void registerStdLib(VM* pVM) {
     defineNative(pVM, "list_pop", native_pop);
     defineNative(pVM, "pop", native_pop);   
     defineNative(pVM, "substr", native_substr);
+    defineNative(pVM, "$incdec", native_incdec);
+    defineNative(pVM, "assert", native_assert);
     
     defineNative(pVM, "loadConfig", nativeLoadConfig);
 

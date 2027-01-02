@@ -1938,6 +1938,11 @@ static Expr *cloneSimpleExpr(Expr *expr) {
       }
       return createIndexExpr(tgt, idx, expr->line, expr->column);
     }
+    case EXPR_UNARY: {
+      Expr *inner = cloneSimpleExpr(expr->as.unary.right);
+      if (!inner) return NULL;
+      return createUnaryExpr(expr->as.unary.operator, inner, expr->line, expr->column);
+    }
     case EXPR_GROUPING: {
       Expr *inner = cloneSimpleExpr(expr->as.grouping.expression);
       if (!inner) return NULL;
@@ -1961,6 +1966,80 @@ static Expr *cloneSimpleExpr(Expr *expr) {
     default:
       return NULL;
   }
+}
+
+
+// Build prefix/postfix ++/-- by desugaring onto existing nodes:
+//   ++t  ->  t = $incdec(t, 1)          (assignment yields new value)
+//   t++  ->  (t = $incdec(t, 1)) - 1    (yields the old value)
+// $incdec validates both operands are numbers before any store, so
+// a non-numeric target errors without mutating. Takes ownership of
+// target on every path (returns NULL after a parse error).
+static Expr *buildIncDecExpr(Parser *p, Expr *target, bool increment,
+                             bool prefix, int line) {
+  if (!target) return NULL;
+  const char *deltaOp = increment ? "+" : "-";
+  (void)deltaOp;
+  Expr *delta = createLiteralExpr(NUMBER_VAL(increment ? 1 : -1), line, 0);
+
+  if (target->type == EXPR_VARIABLE) {
+    Expr *read = createVariableExpr(target->as.variable.name, line, 0);
+    ExprList *callArgs = createExprList();
+    appendExpr(callArgs, read);
+    appendExpr(callArgs, delta);
+    Expr *rhs = createCallExpr(createVariableExpr("$incdec", line, 0), callArgs, line, 0);
+    Expr *assign = createAssignExpr(target->as.variable.name, rhs, line, 0);
+    freeExpr(target);
+    if (prefix) return assign;
+    return createBinaryExpr(assign, increment ? "-" : "+",
+                            createLiteralExpr(NUMBER_VAL(1), line, 0), line, 0);
+  }
+
+  if (target->type == EXPR_GET) {
+    Expr *lhsRead = cloneSimpleExpr(target);
+    if (!lhsRead) {
+      parserError(p, "Increment/decrement target object must not contain complex expressions.");
+      freeExpr(target);
+      freeExpr(delta);
+      return NULL;
+    }
+    ExprList *callArgs = createExprList();
+    appendExpr(callArgs, lhsRead);
+    appendExpr(callArgs, delta);
+    Expr *rhs = createCallExpr(createVariableExpr("$incdec", line, 0), callArgs, line, 0);
+    Expr *setExpr = createSetExpr(target->as.get.object, target->as.get.name, rhs, line, 0);
+    target->as.get.object = NULL;
+    freeExpr(target);
+    if (prefix) return setExpr;
+    return createBinaryExpr(setExpr, increment ? "-" : "+",
+                            createLiteralExpr(NUMBER_VAL(1), line, 0), line, 0);
+  }
+
+  if (target->type == EXPR_INDEX) {
+    Expr *lhsRead = cloneSimpleExpr(target);
+    if (!lhsRead) {
+      parserError(p, "Increment/decrement target must not contain complex expressions.");
+      freeExpr(target);
+      freeExpr(delta);
+      return NULL;
+    }
+    ExprList *callArgs = createExprList();
+    appendExpr(callArgs, lhsRead);
+    appendExpr(callArgs, delta);
+    Expr *rhs = createCallExpr(createVariableExpr("$incdec", line, 0), callArgs, line, 0);
+    Expr *setIdx = createSetIndexExpr(target->as.index.target, target->as.index.index, rhs, line, 0);
+    target->as.index.target = NULL;
+    target->as.index.index = NULL;
+    freeExpr(target);
+    if (prefix) return setIdx;
+    return createBinaryExpr(setIdx, increment ? "-" : "+",
+                            createLiteralExpr(NUMBER_VAL(1), line, 0), line, 0);
+  }
+
+  parserError(p, "Increment/decrement target must be a variable, property, or index.");
+  freeExpr(target);
+  freeExpr(delta);
+  return NULL;
 }
 
 static Expr *assignment(Parser *p) {
@@ -2158,13 +2237,45 @@ static Expr *comparison(Parser *p) {
   Expr *expr = bitwiseShift(p);
 
   int opIter = 0;
-  while (opIter++ < MAX_PARSE_DEPTH && match(p, 4, TOKEN_GREATER, TOKEN_GREATER_EQUAL, TOKEN_LESS,
-               TOKEN_LESS_EQUAL)) {
-    Token op = previous(p);
-    char *opStr = tokenToString(op);
-    Expr *right = bitwiseShift(p);
-    expr = createBinaryExpr(expr, opStr, right, op.line, 0);
-    free(opStr);
+  while (opIter++ < MAX_PARSE_DEPTH) {
+    if (match(p, 4, TOKEN_GREATER, TOKEN_GREATER_EQUAL, TOKEN_LESS,
+              TOKEN_LESS_EQUAL)) {
+      Token op = previous(p);
+      char *opStr = tokenToString(op);
+      Expr *right = bitwiseShift(p);
+      expr = createBinaryExpr(expr, opStr, right, op.line, 0);
+      free(opStr);
+    } else if (match(p, 1, TOKEN_IS)) {
+      // Type test: lhs is Type / lhs is not Type, desugared to the
+      // $type_is native (primitive checks + class-hierarchy walk).
+      Token op = previous(p);
+      bool negate = false;
+      if (check(p, TOKEN_IDENTIFIER)) {
+        char *peekStr = tokenToString(peek(p));
+        if (peekStr && strcmp(peekStr, "not") == 0) {
+          advance(p);
+          negate = true;
+        }
+        free(peekStr);
+      }
+      if (check(p, TOKEN_IDENTIFIER) || check(p, TOKEN_NULL) ||
+          check(p, TOKEN_TENSOR) || check(p, TOKEN_CLASS)) {
+        Token typeTok = advance(p);
+        char *typeName = tokenToString(typeTok);
+        ExprList *testArgs = createExprList();
+        appendExpr(testArgs, expr);
+        appendExpr(testArgs, createLiteralExpr(
+            OBJ_VAL(copyString(typeName, (int)strlen(typeName))), op.line, 0));
+        free(typeName);
+        Expr *test = createCallExpr(createVariableExpr("$type_is", op.line, 0), testArgs, op.line, 0);
+        expr = negate ? createUnaryExpr("!", test, op.line, 0) : test;
+      } else {
+        parserError(p, "Expect type name after 'is'.");
+        expr = createLiteralExpr(NULL_VAL, op.line, 0);
+      }
+    } else {
+      break;
+    }
   }
 
   return expr;
@@ -2246,6 +2357,11 @@ static Expr *unaryImpl(Parser *p, bool allowRange) {
       Token op = previous(p);
       Expr *right = unaryImpl(p, false);
       expr = createAwaitExpr(right, op.line, 0);
+  } else if (match(p, 2, TOKEN_PLUS_PLUS, TOKEN_MINUS_MINUS)) {
+    Token op = previous(p);
+    Expr *operand = call(p);
+    expr = buildIncDecExpr(p, operand, op.type == TOKEN_PLUS_PLUS, true, op.line);
+    if (!expr) expr = createLiteralExpr(NULL_VAL, op.line, 0);
   } else if (match(p, 3, TOKEN_BANG, TOKEN_MINUS, TOKEN_TILDE)) {
     Token op = previous(p);
     char *opStr = tokenToString(op);
@@ -2346,6 +2462,10 @@ static Expr *call(Parser *p) {
         consume(p, TOKEN_RIGHT_BRACKET, "Expect ']'.");
         expr = createIndexExpr(expr, sliceStart, bracketLine, 0);
       }
+    } else if (match(p, 2, TOKEN_PLUS_PLUS, TOKEN_MINUS_MINUS)) {
+      Token op = previous(p);
+      Expr *built = buildIncDecExpr(p, expr, op.type == TOKEN_PLUS_PLUS, false, op.line);
+      expr = built ? built : createLiteralExpr(NULL_VAL, op.line, 0);
     } else if (match(p, 1, TOKEN_QUESTION_DOT)) {
       int line = previous(p).line;
       if (match(p, 1, TOKEN_LEFT_BRACKET)) {
