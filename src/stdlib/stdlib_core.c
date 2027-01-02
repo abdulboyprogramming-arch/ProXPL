@@ -361,6 +361,24 @@ static Value native_dict_clear(int argCount, Value* args) {
     return args[0];
 }
 
+
+static Value native_str_starts_with(int argCount, Value* args) {
+    if (argCount < 2 || !IS_STRING(args[0]) || !IS_STRING(args[1])) return BOOL_VAL(false);
+    ObjString* s = AS_STRING(args[0]);
+    ObjString* prefix = AS_STRING(args[1]);
+    if (prefix->length > s->length) return BOOL_VAL(false);
+    return BOOL_VAL(memcmp(s->chars, prefix->chars, (size_t)prefix->length) == 0);
+}
+
+static Value native_str_ends_with(int argCount, Value* args) {
+    if (argCount < 2 || !IS_STRING(args[0]) || !IS_STRING(args[1])) return BOOL_VAL(false);
+    ObjString* s = AS_STRING(args[0]);
+    ObjString* suffix = AS_STRING(args[1]);
+    if (suffix->length > s->length) return BOOL_VAL(false);
+    return BOOL_VAL(memcmp(s->chars + (s->length - suffix->length),
+                           suffix->chars, (size_t)suffix->length) == 0);
+}
+
 static Value native_values(int argCount, Value* args) {
     if (argCount < 1 || !IS_DICTIONARY(args[0])) return NIL_VAL;
     ObjDictionary* dict = AS_DICTIONARY(args[0]);
@@ -698,6 +716,8 @@ void registerStdLib(VM* pVM) {
     defineNative(pVM, "$dict_pop", native_dict_pop);
     defineNative(pVM, "$dict_has", native_dict_has);
     defineNative(pVM, "$dict_clear", native_dict_clear);
+    defineNative(pVM, "$str_starts_with", native_str_starts_with);
+    defineNative(pVM, "$str_ends_with", native_str_ends_with);
     defineNative(pVM, "$for_items", native_for_items);
     defineNative(pVM, "list_push", native_push);
     defineNative(pVM, "push", native_push); 

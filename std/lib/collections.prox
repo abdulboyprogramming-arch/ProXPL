@@ -315,6 +315,46 @@ class Collections {
         return result;
     }
 
+    // First element, or null for an empty sequence
+    static func first(list) {
+        if (len(list) == 0) return null;
+        return list[0];
+    }
+
+    // Last element, or null for an empty sequence
+    static func last(list) {
+        if (len(list) == 0) return null;
+        return list[len(list) - 1];
+    }
+
+    // Number of elements equal to item
+    static func count(list, item) {
+        let n = 0;
+        for (let i = 0; i < len(list); i = i + 1) {
+            if (list[i] == item) n = n + 1;
+        }
+        return n;
+    }
+
+    // Elements in [start, end): start defaults to 0 and end to the
+    // length; out-of-range bounds clamp (negatives clamp to 0)
+    static func slice(list, start = 0, end = null) {
+        let total = len(list);
+        let s = start;
+        let e = total;
+        if (end != null) e = end;
+        if (s < 0) s = 0;
+        if (s > total) s = total;
+        if (e < 0) e = 0;
+        if (e > total) e = total;
+        if (e < s) e = s;
+        let result = [];
+        for (let i = s; i < e; i = i + 1) {
+            list_push(result, list[i]);
+        }
+        return result;
+    }
+
     // True if any element is truthy, or satisfies the optional
     // predicate. Method form: [1, 2].any(), xs.any(pred)
     static func any(list, predicate = null) {

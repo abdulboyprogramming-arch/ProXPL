@@ -1,0 +1,65 @@
+// Regression tests for the Collections.first / last / count /
+// slice statics (method syntax on lists and tensors, and plain
+// class calls). slice bounds clamp like the native version:
+// negatives clamp to 0, ends past the length clamp to the length.
+
+use std.lib.collections;
+
+func assertEq(actual, expected, message) {
+    if (actual == expected) {
+        print("PASS: " + message);
+    } else {
+        print("FAIL: " + message + " (got " + to_string(actual) + ", want " + to_string(expected) + ")");
+        exit(1);
+    }
+}
+
+func assertListEq(actual, expected, message) {
+    if (to_string(actual) == to_string(expected)) {
+        print("PASS: " + message);
+    } else {
+        print("FAIL: " + message + " (got " + to_string(actual) + ", want " + to_string(expected) + ")");
+        exit(1);
+    }
+}
+
+let xs = [];
+push(xs, 3);
+push(xs, 1);
+push(xs, 2);
+push(xs, 1);
+
+// first / last
+assertEq(xs.first(), 3, "first of list");
+assertEq(xs.last(), 1, "last of list");
+assertEq([7, 8, 9].first(), 7, "first of tensor");
+assertEq([7, 8, 9].last(), 9, "last of tensor");
+assertEq([].first(), null, "first of empty is null");
+assertEq([].last(), null, "last of empty is null");
+assertEq(Collections.first("abc"), "a", "class first on string");
+assertEq(Collections.last("abc"), "c", "class last on string");
+
+// count
+assertEq(xs.count(1), 2, "count occurrences in list");
+assertEq(xs.count(9), 0, "count absent value");
+assertEq([5, 5, 5].count(5), 3, "count in tensor");
+assertEq([].count(1), 0, "count in empty");
+
+// slice (method syntax + clamping)
+assertListEq(xs.slice(1, 3), [1, 2], "slice middle");
+assertListEq(xs.slice(2), [2, 1], "slice with default end");
+assertListEq(xs.slice(), [3, 1, 2, 1], "slice defaults copy");
+assertListEq(xs.slice(-5, 2), [3, 1], "slice negative start clamps to 0");
+assertListEq(xs.slice(2, 99), [2, 1], "slice end clamps to length");
+assertListEq(xs.slice(3, 1), [], "slice end before start is empty");
+assertListEq(xs.slice(99), [], "slice start past end is empty");
+assertListEq([1, 2, 3, 4].slice(1, 3), [2, 3], "slice of tensor");
+assertListEq(Collections.slice(xs, 0, 2), [3, 1], "class slice");
+
+// slice result is independent of the source
+let part = xs.slice(0, 2);
+push(part, 99);
+assertEq(len(xs), 4, "slice does not alias source");
+assertListEq(xs, [3, 1, 2, 1], "source unchanged after slice push");
+
+print("All collection accessor tests passed.");

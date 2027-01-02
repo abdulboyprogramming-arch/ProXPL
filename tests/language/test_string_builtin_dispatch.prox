@@ -1,0 +1,50 @@
+// String receiver methods that must work WITHOUT importing
+// std.lib.str (dispatched to existing global natives via
+// tryBuiltinMethod, like upper/lower/trim always have):
+//   split, contains, indexOf, replace, startsWith, endsWith
+// NOTE: intentionally no `use` statement in this file.
+
+func assertEq(actual, expected, message) {
+    if (actual == expected) {
+        print("PASS: " + message);
+    } else {
+        print("FAIL: " + message + " (got " + to_string(actual) + ", want " + to_string(expected) + ")");
+        exit(1);
+    }
+}
+
+func assertListEq(actual, expected, message) {
+    if (to_string(actual) == to_string(expected)) {
+        print("PASS: " + message);
+    } else {
+        print("FAIL: " + message + " (got " + to_string(actual) + ", want " + to_string(expected) + ")");
+        exit(1);
+    }
+}
+
+// Pre-existing no-import builtins (regressions)
+assertEq("aBc".upper(), "ABC", "upper without import");
+assertEq("AbC".lower(), "abc", "lower without import");
+assertEq("  x  ".trim(), "x", "trim without import");
+assertEq("hello".len(), 5, "len without import");
+assertEq("hello".length(), 5, "length without import");
+
+// Newly dispatched without import
+assertListEq("a,b,c".split(","), ["a", "b", "c"], "split without import");
+assertListEq("a::b".split(":"), ["a", "", "b"], "split keeps empty fields");
+assertEq("abc".contains("b"), true, "contains hit without import");
+assertEq("abc".contains("z"), false, "contains miss without import");
+assertEq("abc".contains(""), true, "contains empty needle");
+assertEq("abc".indexOf("b"), 1, "indexOf hit without import");
+assertEq("abc".indexOf("z"), -1, "indexOf miss without import");
+assertEq("a-b-a".replace("-", "+"), "a+b-a", "replace first only without import");
+assertEq("hello".startsWith("he"), true, "startsWith hit without import");
+assertEq("hello".startsWith("lo"), false, "startsWith miss without import");
+assertEq("hello".startsWith(""), true, "startsWith empty prefix");
+assertEq("hello".startsWith("helloo"), false, "startsWith longer prefix");
+assertEq("hello".endsWith("lo"), true, "endsWith hit without import");
+assertEq("hello".endsWith("he"), false, "endsWith miss without import");
+assertEq("hello".endsWith(""), true, "endsWith empty suffix");
+assertEq("hello".endsWith("helloo"), false, "endsWith longer suffix");
+
+print("All string builtin dispatch tests passed.");
