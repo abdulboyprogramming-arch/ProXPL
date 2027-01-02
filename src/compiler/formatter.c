@@ -220,6 +220,20 @@ char* formatSource(const char* source, const FormatConfig* config) {
             continue;
         }
 
+        if (*p == ' ' || *p == '\t') {
+            // Collapse internal whitespace runs to one space.
+            // (Line-leading whitespace is re-emitted above;
+            // trailing whitespace before a newline is dropped.
+            // Strings/comments/templates never reach this path.)
+            const char* q = p;
+            while (*q == ' ' || *q == '\t') q++;
+            if (*q != '\n' && *q != '\0') {
+                if (!appendFmtChar(&out, &outIdx, &outCap, ' ')) { free(out); return NULL; }
+            }
+            p = q;
+            continue;
+        }
+
         if (!appendFmtChar(&out, &outIdx, &outCap, *p++)) { free(out); return NULL; }
     }
 

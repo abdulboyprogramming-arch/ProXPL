@@ -232,7 +232,15 @@ static void repl() {
           line[--ll] = '\0';
         }
       }
-      if (firstLine && strcmp(line, "exit") == 0) return;
+      if (firstLine && (strcmp(line, "exit") == 0 || strcmp(line, "quit") == 0)) return;
+      if (firstLine && strcmp(line, "help") == 0) {
+        printf("ProXPL REPL commands:\n");
+        printf("  help          Show this text\n");
+        printf("  exit / quit   Leave the REPL\n");
+        printf("Expressions echo their value; declarations and statements just run.\n");
+        printf("Multi-line input is gathered until brackets balance. Ctrl-D exits on an empty line.\n");
+        continue;
+      }
       if (strlen(input) + strlen(line) + 2 >= sizeof(input)) {
         fprintf(stderr, "Input too long.\n");
         input[0] = '\0';
@@ -699,7 +707,7 @@ static void printProxUsage(void) {
   printf("  prox                        Start the REPL (interactive)\n");
   printf("  prox --check <file.prox>    Parse + type-check only (no execution)\n");
   printf("  prox inspect <file> <fmt>   Dump --bytecode / --ir / --optimized-ir / --ast\n");
-  printf("  prox fmt [--check] [path]   Format source files in place\n");
+  printf("  prox fmt [--check] [path]   Format source files in place (--check exits 1 if any file would change)\n");
   printf("  prox prm <command>          Project/package commands (prox prm help)\n");
   printf("  prox --version              Print version\n");
   printf("\nExit codes: 0 ok, 64 usage, 65 parse/type error, 70 runtime error, 74 unreadable file.\n");
@@ -719,8 +727,10 @@ int main(int argc, char* argv[]) {
         else if (argv[i][0] != '-') targetPath = argv[i];
       }
       FormatConfig cfg = loadFormatConfig(NULL);
-      formatPath(targetPath, checkOnly, &cfg);
-      return 0;
+      int fmtChanges = formatPath(targetPath, checkOnly, &cfg);
+      // --check reports drift through the exit code (1 = some
+      // file would be reformatted), like rustfmt --check.
+      return (checkOnly && fmtChanges > 0) ? 1 : 0;
     }
   }
 
