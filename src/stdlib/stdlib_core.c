@@ -258,14 +258,9 @@ static Value native_len(int argCount, Value* args) {
          return NUMBER_VAL((double)AS_LIST(args[0])->count);
     }
     if (IS_DICTIONARY(args[0])) {
-        // items.count tracks live + tombstone slots for table
-        // growth; the user-visible length counts live entries.
-        ObjDictionary* dict = AS_DICTIONARY(args[0]);
-        int live = 0;
-        for (int i = 0; i < dict->items.capacity; i++) {
-            if (dict->items.entries[i].key != NULL) live++;
-        }
-        return NUMBER_VAL((double)live);
+        // liveCount tracks live entries (count includes tombstones
+        // for growth accounting), so len(dict) stays O(1).
+        return NUMBER_VAL((double)AS_DICTIONARY(args[0])->items.liveCount);
     }
     if (IS_CHANNEL(args[0])) return NUMBER_VAL((double)AS_CHANNEL(args[0])->count);
     if (IS_TENSOR(args[0])) {

@@ -16,7 +16,8 @@ struct Entry {
 };
 
 struct Table {
-  int count;
+  int count;      // live + tombstone slots (growth accounting)
+  int liveCount;  // live entries only (user-visible length)
   int capacity;
   Entry *entries;
   uint8_t *ctrl;
