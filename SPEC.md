@@ -296,7 +296,7 @@ The compiler detects:
 
 ### 8.2. Runtime Errors
 Runtime conditions that cannot be checked statically raise specific errors:
-- **Exceptions**: Structured mechanism using `try` / `catch (e)` / `throw`. Undefined variables raise catchable runtime errors naming the variable. The `resilient { ... } recovery (e) { ... }` statement is the fault-tolerance form: if the body raises, the recovery block runs with the error message bound to the recovery variable; the binding and the whole recovery clause are optional — without a clause, errors are swallowed and execution continues after the statement. The recovery variable is scoped to the recovery block.
+- **Exceptions**: Structured mechanism using `try` / `catch (e)` / `throw`. Undefined variables raise catchable runtime errors naming the variable. The `resilient { ... } recovery (e) { ... }` statement is the fault-tolerance form: if the body raises, the recovery block runs with the error message bound to the recovery variable; the binding and the whole recovery clause are optional — without a clause, errors are swallowed and execution continues after the statement. The recovery variable is scoped to the recovery block. Exceptions raised by closures invoked synchronously from natives (for example inside `collections.map(xs, fn)` or `xs.sortBy(fn)`) unwind to handlers outside the native call exactly like ordinary calls.
 - **Panic**: Unrecoverable system errors (e.g., Stack Overflow, Out of Memory) terminate the process.
 
 ---
