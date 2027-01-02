@@ -426,6 +426,158 @@ static Value native_col_sort(int argCount, Value* args) {
 }
 
 
+
+// Stable merge-sort permutation shared by sortBy/sortWith (and the
+// keyed global sorted). vals[0..n) is permuted in place. When keys
+// is non-NULL, keys[i] is the sort key for vals[i]; otherwise
+// cmpFn(a, b) decides (negative/zero/positive), falling back to
+// the value total order when cmpFn is not callable or returns a
+// non-number. Returns false when a callback call failed (the
+// error has already been raised). Elements and keys must stay
+// GC-rooted by the caller for the duration of the call.
+static bool sortValuesStable(Value* vals, int n, Value* keys, Value cmpFn) {
+    if (n < 2) return true;
+    int* idx = (int*)malloc(sizeof(int) * (size_t)n);
+    int* tmp = (int*)malloc(sizeof(int) * (size_t)n);
+    if (idx == NULL || tmp == NULL) { free(idx); free(tmp); return false; }
+    for (int i = 0; i < n; i++) idx[i] = i;
+    bool ok = true;
+    for (int width = 1; width < n && ok; width *= 2) {
+        for (int lo = 0; lo < n; lo += 2 * width) {
+            int mid = lo + width < n ? lo + width : n;
+            int hi = lo + 2 * width < n ? lo + 2 * width : n;
+            if (mid >= hi) continue;
+            int i = lo, j = mid, k = lo;
+            while (i < mid && j < hi) {
+                int c;
+                if (keys != NULL) {
+                    c = compareProxValues(&keys[idx[i]], &keys[idx[j]]);
+                } else {
+                    Value pair[2] = { vals[idx[i]], vals[idx[j]] };
+                    Value r;
+                    int cr = callProxFn(cmpFn, 2, pair, &r);
+                    if (cr < 0) { ok = false; break; }
+                    if (cr == 1 && IS_NUMBER(r)) {
+                        double d = AS_NUMBER(r);
+                        c = d < 0.0 ? -1 : (d > 0.0 ? 1 : 0);
+                    } else {
+                        c = compareProxValues(&vals[idx[i]], &vals[idx[j]]);
+                    }
+                }
+                if (c <= 0) tmp[k++] = idx[i++];
+                else tmp[k++] = idx[j++];
+            }
+            if (!ok) break;
+            while (i < mid) tmp[k++] = idx[i++];
+            while (j < hi) tmp[k++] = idx[j++];
+            memcpy(idx + lo, tmp + lo, sizeof(int) * (size_t)(hi - lo));
+        }
+    }
+    if (ok) {
+        Value* perm = (Value*)malloc(sizeof(Value) * (size_t)n);
+        if (perm == NULL) {
+            ok = false;
+        } else {
+            for (int i = 0; i < n; i++) perm[i] = vals[idx[i]];
+            memcpy(vals, perm, sizeof(Value) * (size_t)n);
+            free(perm);
+        }
+    }
+    free(idx);
+    free(tmp);
+    return ok;
+}
+
+// Writes permuted vals back into coll: lists and tensors are
+// updated in place and returned; strings are immutable, so a new
+// sorted string is built and returned.
+static Value writeBackSorted(Value coll, Value* vals, int n) {
+    if (IS_LIST(coll)) {
+        ObjList* list = AS_LIST(coll);
+        for (int i = 0; i < n; i++) list->items[i] = vals[i];
+        return coll;
+    }
+    if (IS_TENSOR(coll)) {
+        ObjTensor* tensor = AS_TENSOR(coll);
+        if (tensor->data == NULL) return coll;
+        for (int i = 0; i < n; i++) tensor->data[i] = AS_NUMBER(vals[i]);
+        return coll;
+    }
+    if (IS_STRING(coll)) {
+        char* buf = (char*)malloc((size_t)n + 1);
+        if (buf == NULL) return NIL_VAL;
+        for (int i = 0; i < n; i++) {
+            ObjString* ch = AS_STRING(vals[i]);
+            buf[i] = ch->length > 0 ? ch->chars[0] : '?';
+        }
+        buf[n] = '\0';
+        ObjString* s = copyString(buf, n);
+        free(buf);
+        return OBJ_VAL(s);
+    }
+    return NIL_VAL;
+}
+
+// Snapshots the elements of coll into a fresh array (caller
+// frees). Values stay GC-rooted through the source collection.
+static Value* snapshotElements(Value coll, int n) {
+    Value* vals = (Value*)malloc(sizeof(Value) * (size_t)(n > 0 ? n : 1));
+    if (vals == NULL) return NULL;
+    for (int i = 0; i < n; i++) {
+        vals[i] = NIL_VAL;
+        seqElement(coll, i, &vals[i]);
+    }
+    return vals;
+}
+
+// ---------- sortBy(list, keyFn) / sortWith(list, cmpFn) ----------
+// Stable, in place (a new string is returned for string input,
+// which is immutable). sortBy falls back to identity keys and
+// sortWith to the total order when the argument is not callable.
+static Value native_col_sort_by(int argCount, Value* args) {
+    if (argCount < 2) return NIL_VAL;
+    int n = seqLen(args[0]);
+    if (n < 0) return NIL_VAL;
+    if (n < 2) return args[0];
+    Value* vals = snapshotElements(args[0], n);
+    if (vals == NULL) return NIL_VAL;
+    ObjList* keysList = newList();
+    push(&vm, OBJ_VAL(keysList));
+    bool ok = true;
+    for (int i = 0; i < n; i++) {
+        Value key = vals[i];
+        Value computed;
+        int cr = callProxFn(args[1], 1, &vals[i], &computed);
+        if (cr < 0) { ok = false; break; }
+        if (cr == 1) key = computed;
+        push(&vm, key);
+        list_append(keysList, key);
+        pop(&vm);
+    }
+    Value result = NIL_VAL;
+    if (ok && sortValuesStable(vals, n, keysList->items, NIL_VAL)) {
+        result = writeBackSorted(args[0], vals, n);
+    }
+    free(vals);
+    pop(&vm); // keysList
+    return result;
+}
+
+static Value native_col_sort_with(int argCount, Value* args) {
+    if (argCount < 2) return NIL_VAL;
+    int n = seqLen(args[0]);
+    if (n < 0) return NIL_VAL;
+    if (n < 2) return args[0];
+    Value* vals = snapshotElements(args[0], n);
+    if (vals == NULL) return NIL_VAL;
+    Value result = NIL_VAL;
+    if (sortValuesStable(vals, n, NULL, args[1])) {
+        result = writeBackSorted(args[0], vals, n);
+    }
+    free(vals);
+    return result;
+}
+
 // ---- Global sequence builtins (zip / enumerate / sorted) ----
 // Generic over lists, tensors, and strings via indexed access;
 // registered as globals in stdlib_core.c alongside range().
@@ -514,7 +666,28 @@ Value native_global_sorted(int argCount, Value* args) {
         seqElement(args[0], i, &v);
         list_append(result, v);
     }
-    if (result->count > 1) {
+    if (n > 1 && argCount >= 2) {
+        // Keyed form: sorted(xs, keyFn) sorts the copy by keyFn,
+        // leaving the input untouched (like the unkeyed form).
+        ObjList* keysList = newList();
+        push(&vm, OBJ_VAL(keysList));
+        bool ok = true;
+        for (int i = 0; i < result->count; i++) {
+            Value key = result->items[i];
+            Value computed;
+            int cr = callProxFn(args[1], 1, &result->items[i], &computed);
+            if (cr < 0) { ok = false; break; }
+            if (cr == 1) key = computed;
+            push(&vm, key);
+            list_append(keysList, key);
+            pop(&vm);
+        }
+        if (ok && !sortValuesStable(result->items, result->count, keysList->items, NIL_VAL)) {
+            ok = false;
+        }
+        pop(&vm); // keysList
+        if (!ok) { pop(&vm); return NIL_VAL; }
+    } else if (result->count > 1) {
         qsort(result->items, (size_t)result->count, sizeof(Value), compareProxValues);
     }
     return pop(&vm);
@@ -632,6 +805,8 @@ ObjModule* create_std_collections_module() {
     defineModuleFn(module, "last",    native_col_last);
     defineModuleFn(module, "count",   native_col_count);
     defineModuleFn(module, "sort",    native_col_sort);
+    defineModuleFn(module, "sortBy",  native_col_sort_by);
+    defineModuleFn(module, "sortWith", native_col_sort_with);
 
     pop(&vm); // module
     pop(&vm); // name

@@ -208,6 +208,18 @@ class Collections {
     static func sort(list) {
         return collections.sort(list);
     }
+
+    // Stable in-place sort by key function (native merge sort;
+    // the key function runs once per element). Returns the list.
+    static func sortBy(list, keyFn) {
+        return collections.sortBy(list, keyFn);
+    }
+
+    // Stable in-place sort with a comparator fn(a, b) returning
+    // negative/zero/positive. Returns the list.
+    static func sortWith(list, cmpFn) {
+        return collections.sortWith(list, cmpFn);
+    }
     
     // Get unique elements
     static func unique(list) {
