@@ -1403,10 +1403,13 @@ void initTypeChecker(TypeChecker *checker) {
     defineSymbol(checker, "clock", clockType);
     freeTypeInfoMembers(clockType);
 
-    // len(str) -> Number (Float in VM)
+    // len(x) -> Int (lengths are integers; returning FLOAT here made
+    // `total = total + len(s)` fail checking against an INT-inferred
+    // accumulator, since INT <- FLOAT assignment is rejected while
+    // FLOAT <- INT is allowed)
     TypeInfo lenType = createType(TYPE_FUNCTION);
     lenType.returnType = (TypeInfo*)malloc(sizeof(TypeInfo));
-    if (lenType.returnType) *lenType.returnType = createType(TYPE_FLOAT);
+    if (lenType.returnType) *lenType.returnType = createType(TYPE_INT);
     lenType.paramTypes = (TypeInfo*)calloc(1, sizeof(TypeInfo));
     if (lenType.paramTypes) lenType.paramTypes[0] = createType(TYPE_UNKNOWN);
     lenType.paramCount = 1;
