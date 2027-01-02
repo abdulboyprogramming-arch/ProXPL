@@ -1,0 +1,116 @@
+// Tests for the `resilient { ... } recovery (e) { ... }`
+// fault-tolerance statement: the recovery block runs when the
+// body raises, with the error message bound to the recovery
+// variable when declared; without a recovery clause the error
+// is swallowed and execution continues after the statement.
+
+func assertEq(actual, expected, message) {
+    if (actual == expected) {
+        print("PASS: " + message);
+    } else {
+        print("FAIL: " + message + " (got " + to_string(actual) + ", want " + to_string(expected) + ")");
+        exit(1);
+    }
+}
+
+// Basic recovery: body aborts at the error, recovery sees the
+// message, execution continues afterwards.
+let log = "";
+resilient {
+    log = log + "a";
+    print(missing_var);
+    log = log + "b";
+} recovery (e) {
+    log = log + "R(" + e + ")";
+}
+log = log + "c";
+assertEq(log, "aR(Undefined variable 'missing_var'.)c", "recovery binds the error message");
+
+// No error: recovery is skipped.
+let clean = "";
+resilient {
+    clean = "body";
+} recovery (e) {
+    clean = "recovery";
+}
+assertEq(clean, "body", "recovery skipped when body succeeds");
+
+// Recovery without a variable binding.
+let hits = 0;
+resilient {
+    print(missing_other);
+} recovery {
+    hits = hits + 1;
+}
+assertEq(hits, 1, "recovery without variable runs");
+
+// No recovery clause: the error is swallowed.
+let survived = false;
+resilient {
+    print(missing_third);
+}
+survived = true;
+assertEq(survived, true, "resilient without recovery swallows the error");
+
+// thrown values arrive in the recovery variable.
+func attempt(x) {
+    let out = "none";
+    resilient {
+        if (x < 0) { throw "negative"; }
+        out = "ok";
+    } recovery (e) {
+        out = "recovered:" + e;
+    }
+    return out;
+}
+assertEq(attempt(5), "ok", "resilient in function (success)");
+assertEq(attempt(-1), "recovered:negative", "throw caught by recovery");
+
+// Nested resilient: inner handler catches, outer does not run.
+let nested = 0;
+resilient {
+    resilient {
+        print(missing_inner);
+    } recovery (e) {
+        nested = nested + 1;
+    }
+    nested = nested + 10;
+} recovery (e) {
+    nested = nested + 100;
+}
+assertEq(nested, 11, "nested resilient: inner catches only");
+
+// Loop interaction: continue inside resilient body skips the
+// rest of the body (and the recovery does not run for it).
+let total = 0;
+let i = 0;
+while (i < 5) {
+    resilient {
+        if (i == 2) { print(missing_loop); }
+        if (i == 3) { i = i + 1; continue; }
+        total = total + i;
+    } recovery (e) {
+        total = total + 100;
+    }
+    i = i + 1;
+}
+assertEq(total, 105, "resilient interacts correctly with continue");
+assertEq(i, 5, "loop counter after resilient iterations");
+
+// The recovery variable is scoped to the recovery block.
+let scopeMsg = "";
+resilient {
+    print(missing_scoped);
+} recovery (e) {
+    scopeMsg = e;
+}
+assertEq(scopeMsg, "Undefined variable 'missing_scoped'.", "recovery var captured message");
+let afterMsg = "";
+try {
+    print(e);
+} catch (err) {
+    afterMsg = err;
+}
+assertEq(afterMsg != "", true, "recovery variable not visible afterwards");
+
+print("All resilient statement tests passed.");
