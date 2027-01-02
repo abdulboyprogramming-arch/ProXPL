@@ -8,6 +8,7 @@
 #define PROX_VALUE_H
 
 #include "common.h"
+#include <math.h>
 #include <string.h>
 
 // NaN-Boxing definitions
@@ -33,6 +34,17 @@
 #define AS_OBJ(v)    ((Obj*)(uintptr_t)((v) & ~(SIGN_BIT | QNAN)))
 
 static inline Value numToValue(double num) {
+    // Canonicalize NaN. Raw IEEE NaN bit patterns collide with the
+    // NaN-boxing tags: a quiet NaN has (bits & QNAN) == QNAN, so
+    // IS_NUMBER rejects it, and a *negative* NaN (e.g. sqrt(-1))
+    // additionally matches IS_OBJ with a payload of 0 - dereferenced
+    // as a null Obj* it segfaulted print/compare paths. Map every
+    // NaN to a signaling-NaN pattern (exponent all-ones, quiet bit
+    // clear, payload 1) that classifies as a number, is not any tag,
+    // and still reads back as NaN through valueToNum/isnan. Every
+    // NUMBER_VAL in the VM/stdlib goes through here, and arithmetic
+    // results are re-canonicalized on boxing.
+    if (isnan(num)) return (Value)0x7ff0000000000001ULL;
     Value value;
     memcpy(&value, &num, sizeof(double));
     return value;
