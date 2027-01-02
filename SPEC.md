@@ -135,9 +135,11 @@ statement ::= exprStmt
             | whileStmt
             | forStmt
             | returnStmt
+            | deferStmt
             | block
             | tryStmt
             | activateStmt
+deferStmt ::= "defer" ( statement | "{" statement* "}" )
 ```
 
 - **Activate**: `activate "(" IDENTIFIER ")" block` Enables a context for the duration of the block.
@@ -148,6 +150,7 @@ statement ::= exprStmt
 - **For**: `for (init?; cond?; incr?) stmt`
 - **For-In**: `for IDENT in expr stmt` (parentheses around `IDENT in expr` optional). Iterates lists/tensors by element, strings by character, and dictionaries by key; the collection is evaluated once and the loop variable is scoped to the loop. `break`/`continue` behave as in `while`.
 - **Return**: `return expr? ";"`
+- **Defer**: `defer stmt` or `defer { stmts }` registers cleanup that runs when the enclosing function frame returns — on every exit path, including explicit `return` (the return value is preserved) — in LIFO order when several are registered. The deferred statement is evaluated at exit time, so captured variables are read by reference (final values are observed, unlike Go's snapshotted call arguments). A `defer` at top level runs at script exit. If a function frame is unwound by an exception, its pending defers are discarded without running. If a deferred statement itself throws, the exception unwinds to the nearest enclosing handler and the remaining defers of that frame are discarded.
 
 ### 4.3. Expressions
 Expressions evaluate to a value. Precedence follows standard C/Java rules.
@@ -164,7 +167,7 @@ equality   ::= comparison ( ( "!=" | "==" | "in" ) comparison )*
 comparison ::= term ( ( ">" | ">=" | "<" | "<=" ) term )*
 term       ::= factor ( ( "-" | "+" ) factor )*
 factor     ::= unary ( ( "/" | "*" | "%" ) unary )*
-unary      ::= ( "!" | "-" | "~" ) unary | range
+unary      ::= ( "!" | "-" | "~" | "+" ) unary | range
 range      ::= call ( ( ".." | "..=" ) unary )*
 call       ::= primary ( "(" arguments? ")" | "." IDENTIFIER
              | "?." IDENTIFIER ( "(" arguments? ")" )?
@@ -192,6 +195,10 @@ primary    ::= NUMBER | STRING | "true" | "false" | "null"
 **Default parameters.** Trailing parameters may declare defaults (`func greet(name, punct = "!")`); omitted arguments take the default, evaluated per call — only when omitted — and later defaults may reference earlier parameters. A required parameter after a defaulted one is a parse error. Calling with too few or too many arguments is a catchable runtime error.
 
 **Safe navigation and coalescing.** `recv?.name`, `recv?.[index]`, `recv?.[start:end:step]`, and `recv?.method(args)` evaluate to `null` when `recv` is `null`, without evaluating the access, the slice bounds, or the arguments; chained `?.` propagates `null` (so `a?.b?.c` is safe throughout). On a non-null receiver they behave exactly like `.`/`[]`/calls — a missing property on a non-null receiver is still an error. `a ?? b` evaluates to `a` when `a` is not `null` (which means `0`, `""`, and `false` pass through untouched), and to `b` otherwise; `b` is evaluated only when needed. `??` binds looser than `||` and tighter than the ternary conditional.
+
+**Spread.** `...` splices a sequence in three positions, evaluating operands left-to-right exactly once. In a list literal, `[...seq, e1, ...seq2]` appends every element of each spread operand in order (lists by element, tensors by row/value, strings by character) alongside the plain elements; the result is a list and is never a tensor literal. In a dictionary literal, `{...dict, "k": v}` shallow-merges each spread dictionary in order, later entries winning. In a call, `f(a, ...seq, b)` expands the sequence into argument positions. Spread operands of the wrong kind, calls of non-callables, and arity mismatches are catchable runtime errors. Spread is not supported in method calls, `new` expressions, or comprehension elements (parse errors).
+
+**Unary plus.** `+x` is a numeric identity: numbers pass through unchanged and any other operand is a catchable runtime error. It does not mutate its operand (unlike `++x`).
 
 **Increment and decrement.** Prefix `++x`/`--x` and postfix `x++`/`x--` apply to variables, properties, and indices (including in `for` headers). Postfix yields the old value, prefix the new. Targets must hold numbers; a non-numeric target is a catchable runtime error raised before any store.
 
