@@ -219,7 +219,7 @@ The type system distinguishes logical types, though implementation representatio
 
 ### 5.2. Composite Types
 - **List**: Mutable, ordered collection of values (`[1, 2, 3]`). Heterogeneous if typed as `List<any>`.
-- **Dictionary**: Key-value map (`{"key": "value"}`).
+- **Dictionary**: Key-value map (`{"key": "value"}`). Receiver methods: `keys()`, `values()`, `get(key, default?)`, `items()` (key/value pairs), `update(other)` (merge with overwrite; returns the receiver for chaining), `pop(key, default?)`, `has(key)`, and `clear()`.
 - **Function**: First-class function type.
 
 ### 5.3. Object Types
