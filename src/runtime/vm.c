@@ -61,7 +61,7 @@ void initVM(VM *pvm) {
     pvm->hasExceptionJump = false;
     pvm->hadRuntimeError = false;
     pvm->exceptionUnwoundOuter = false;
-    pvm->unwindResumed = false;
+    pvm->unwindResumes = 0;
     memset(&pvm->metrics, 0, sizeof(pvm->metrics));
     pvm->initString = copyString("init", 4);
     pvm->cliArgs = newList(); 
@@ -503,7 +503,6 @@ static InterpretResult runEx(VM* pvm, int targetFrameCount) {
     InterpretResult res = runExImpl(pvm, targetFrameCount);
     memcpy(&pvm->exceptionJump, &prevJump, sizeof(jmp_buf));
     pvm->hasExceptionJump = prevHasJump;
-    if (targetFrameCount == 0) pvm->unwindResumed = false;
     return res;
 }
 
@@ -515,6 +514,10 @@ static InterpretResult runExImpl(VM* pvm, int targetFrameCount) {
    * and frame->ip for every single push/pop/read operation. */
   register uint8_t* ip = frame->ip;
   register Value* stackTop = pvm->stackTop;
+  // Snapshot for OP_RETURN's cross-floor propagation check. Set
+  // before setjmp and never modified afterwards, so a longjmp
+  // back into the landing pad cannot clobber it.
+  int resumeGenAtEntry = pvm->unwindResumes;
 
 #define READ_BYTE() (*ip++)
 #define READ_SHORT() (ip += 2, (uint16_t)((ip[-2] << 8) | ip[-1]))
@@ -1919,7 +1922,7 @@ static InterpretResult runExImpl(VM* pvm, int targetFrameCount) {
           Value result = native(argCount, stackTop - argCount);
           if (pvm->exceptionUnwoundOuter) {
               pvm->exceptionUnwoundOuter = false;
-              pvm->unwindResumed = true;
+              pvm->unwindResumes++;
               if (pvm->frameCount == 0) { resetStack(pvm); return INTERPRET_OK; }
               LOAD_FRAME();
               DISPATCH();
@@ -2054,7 +2057,7 @@ static InterpretResult runExImpl(VM* pvm, int targetFrameCount) {
       if (!invoke(method, argCount, pvm)) {
           if (pvm->exceptionUnwoundOuter) {
               pvm->exceptionUnwoundOuter = false;
-              pvm->unwindResumed = true;
+              pvm->unwindResumes++;
               if (pvm->frameCount == 0) { resetStack(pvm); return INTERPRET_OK; }
               LOAD_FRAME();
               DISPATCH();
@@ -2074,7 +2077,7 @@ static InterpretResult runExImpl(VM* pvm, int targetFrameCount) {
       if (!invoke(method, argCount, pvm)) {
           if (pvm->exceptionUnwoundOuter) {
               pvm->exceptionUnwoundOuter = false;
-              pvm->unwindResumed = true;
+              pvm->unwindResumes++;
               if (pvm->frameCount == 0) { resetStack(pvm); return INTERPRET_OK; }
               LOAD_FRAME();
               DISPATCH();
@@ -2185,13 +2188,12 @@ static InterpretResult runExImpl(VM* pvm, int targetFrameCount) {
       pvm->frameCount--;
       if (pvm->frameCount <= targetFrameCount) {
         pvm->stackTop = stackTop;
-        if (targetFrameCount > 0 && pvm->unwindResumed) {
+        if (targetFrameCount > 0 && pvm->unwindResumes != resumeGenAtEntry) {
             // An exception unwound past this loop's floor and an
             // OP handler inside it resumed the outer handler; the
             // script has in fact finished. Propagate UNWOUND so a
             // sync caller re-signals instead of mistaking the
             // leftover stack slot for a callback result.
-            pvm->unwindResumed = false;
             pvm->exceptionUnwoundOuter = true;
             return INTERPRET_UNWOUND;
         }
@@ -2260,7 +2262,7 @@ static InterpretResult runExImpl(VM* pvm, int targetFrameCount) {
           if (!loadModule(&pvm->importer, name->chars, &modPtr)) {
               if (pvm->exceptionUnwoundOuter) {
                   pvm->exceptionUnwoundOuter = false;
-                  pvm->unwindResumed = true;
+                  pvm->unwindResumes++;
                   if (pvm->frameCount == 0) { resetStack(pvm); return INTERPRET_OK; }
                   LOAD_FRAME();
                   DISPATCH();
@@ -2447,7 +2449,7 @@ static InterpretResult runExImpl(VM* pvm, int targetFrameCount) {
           if (!loadModule(&pvm->importer, name->chars, &modPtr)) {
               if (pvm->exceptionUnwoundOuter) {
                   pvm->exceptionUnwoundOuter = false;
-                  pvm->unwindResumed = true;
+                  pvm->unwindResumes++;
                   if (pvm->frameCount == 0) { resetStack(pvm); return INTERPRET_OK; }
                   LOAD_FRAME();
                   DISPATCH();

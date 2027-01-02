@@ -67,11 +67,12 @@ struct VM {
   // Set when a caught exception unwound past a nested runEx
   // invocation (sync native callback). The resuming OP handler
   // must LOAD_FRAME + DISPATCH at the handler without touching
-  // the rewound stack. unwindResumed records that such a resume
-  // happened inside the current run so OP_RETURN can propagate
-  // INTERPRET_UNWOUND across nested sync calls.
+  // the rewound stack. unwindResumes counts such resumes; a
+  // runEx invocation compares it against its entry snapshot to
+  // tell whether a resume happened inside it (OP_RETURN then
+  // propagates INTERPRET_UNWOUND across nested sync calls).
   bool exceptionUnwoundOuter;
-  bool unwindResumed;
+  int unwindResumes;
   
   // Observability / Metrics
   struct {
