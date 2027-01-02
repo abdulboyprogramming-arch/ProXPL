@@ -68,6 +68,41 @@ static bool writeFile(const char* path, const char* content) {
     return true;
 }
 
+// Last significant (non-space/tab) character in the output so far,
+// or 0 at output/line start.
+static char fmtPrevSignificant(const char* out, size_t outIdx) {
+    while (outIdx > 0 && (out[outIdx - 1] == ' ' || out[outIdx - 1] == '\t')) outIdx--;
+    if (outIdx == 0) return 0;
+    return out[outIdx - 1];
+}
+
+// Can this character end an operand? (for unary/binary disambiguation)
+static bool fmtPrevOperandEnd(char c) {
+    return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') ||
+           (c >= 'A' && c <= 'Z') || c == '_' || c == ')' || c == ']' ||
+           c == '"' || c == '\'' || c == '`';
+}
+
+// Keywords after which +/- must be unary (`return -1`, `case -1:`).
+static bool fmtPrevWordIsValueKeyword(const char* out, size_t outIdx) {
+    while (outIdx > 0 && (out[outIdx - 1] == ' ' || out[outIdx - 1] == '\t')) outIdx--;
+    size_t end = outIdx;
+    size_t start = end;
+    while (start > 0) {
+        char c = out[start - 1];
+        if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+              (c >= '0' && c <= '9') || c == '_')) break;
+        start--;
+    }
+    size_t len = end - start;
+    if (len == 0) return false;
+    static const char* kws[] = {"return", "case", "throw", "typeof"};
+    for (size_t i = 0; i < sizeof(kws) / sizeof(kws[0]); i++) {
+        if (strlen(kws[i]) == len && memcmp(out + start, kws[i], len) == 0) return true;
+    }
+    return false;
+}
+
 static bool appendFmtChar(char** out, size_t* outIdx, size_t* outCap, char c) {
     if (*outIdx + 2 > *outCap) {
         size_t newCap = (*outCap) * 2;
@@ -78,6 +113,18 @@ static bool appendFmtChar(char** out, size_t* outIdx, size_t* outCap, char c) {
     }
     (*out)[(*outIdx)++] = c;
     return true;
+}
+
+// Append a single space unless the output already ends with
+// whitespace (or is empty): spacing inserted by the operator pass
+// and spacing collapsed from the input must never double up, which
+// is what keeps formatting idempotent.
+static bool appendFmtSpace(char** out, size_t* outIdx, size_t* outCap) {
+    if (*outIdx > 0) {
+        char last = (*out)[*outIdx - 1];
+        if (last == ' ' || last == '\t' || last == '\n') return true;
+    }
+    return appendFmtChar(out, outIdx, outCap, ' ');
 }
 
 char* formatSource(const char* source, const FormatConfig* config) {
@@ -93,6 +140,7 @@ char* formatSource(const char* source, const FormatConfig* config) {
     size_t outIdx = 0;
 
     int indentLevel = 0;
+    int bracketDepth = 0; // '[' .. ']' nesting, for slice-colon spacing
     const char* p = source;
     bool atLineStart = true;
     bool inString = false;
@@ -227,11 +275,98 @@ char* formatSource(const char* source, const FormatConfig* config) {
             // Strings/comments/templates never reach this path.)
             const char* q = p;
             while (*q == ' ' || *q == '\t') q++;
-            if (*q != '\n' && *q != '\0') {
-                if (!appendFmtChar(&out, &outIdx, &outCap, ' ')) { free(out); return NULL; }
+            char prevSig = fmtPrevSignificant(out, outIdx);
+            bool beforePunct = *q == ',' || *q == ';' || *q == ':' || *q == '.' ||
+                               *q == ')' || *q == ']' || *q == '}';
+            bool afterOpener = prevSig == '(' || prevSig == '[' || prevSig == '{';
+            if (*q != '\n' && *q != '\0' && *q != '\r' && !beforePunct && !afterOpener && prevSig != 0) {
+                if (!appendFmtSpace(&out, &outIdx, &outCap)) { free(out); return NULL; }
             }
             p = q;
             continue;
+        }
+
+        if (*p == '[') bracketDepth++;
+        else if (*p == ']' && bracketDepth > 0) bracketDepth--;
+
+        // Operator spacing. Maximal-munch token assembly mirrors the
+        // lexer (++/--, **, <<, &&, ??, ?., compound assignments),
+        // so tokenization can never change meaning. Strings,
+        // templates, and comments never reach this path.
+        {
+            char oc = *p;
+            if (oc == ',' || oc == ';' || oc == ':' || oc == '?' || oc == '!' || oc == '~' ||
+                oc == '+' || oc == '-' || oc == '*' || oc == '/' || oc == '%' || oc == '=' ||
+                oc == '<' || oc == '>' || oc == '&' || oc == '|' || oc == '^') {
+                if (oc == ',' || oc == ';') {
+                    if (!appendFmtChar(&out, &outIdx, &outCap, oc)) { free(out); return NULL; }
+                    char nx = p[1];
+                    if (nx && nx != '\n' && nx != '\r' && nx != ')' && nx != ']' && nx != '}' &&
+                        !(oc == ';' && nx == ';')) {
+                        if (!appendFmtSpace(&out, &outIdx, &outCap)) { free(out); return NULL; }
+                    }
+                    p++;
+                    continue;
+                }
+                if (oc == ':') {
+                    if (!appendFmtChar(&out, &outIdx, &outCap, ':')) { free(out); return NULL; }
+                    // Tight inside [...] so slices stay xs[1:3];
+                    // spaced elsewhere (dicts, labels, ternaries).
+                    char nx = p[1];
+                    if (bracketDepth == 0 && nx && nx != '\n' && nx != '\r') {
+                        if (!appendFmtSpace(&out, &outIdx, &outCap)) { free(out); return NULL; }
+                    }
+                    p++;
+                    continue;
+                }
+
+                char prev = fmtPrevSignificant(out, outIdx);
+                char n1 = p[1];
+                char n2 = p[2];
+                bool binary = false;
+                bool tight = false;
+                int oplen = 1;
+                if ((oc == '+' || oc == '-') && n1 == '=') { oplen = 2; binary = true; }
+                else if (oc == '-' && n1 == '>') { oplen = 2; binary = true; }
+                else if (oc == '=' && n1 == '>') { oplen = 2; binary = true; }
+                else if ((oc == '+' || oc == '-') && n1 == oc) { oplen = 2; tight = true; }
+                else if (oc == '?' && n1 == '.') { oplen = 2; tight = true; }
+                else if (oc == '?' && n1 == '?') { oplen = 2; binary = true; }
+                else if (oc == '*' && n1 == '*') { oplen = (n2 == '=') ? 3 : 2; binary = true; }
+                else if (oc == '*' && n1 == '=') { oplen = 2; binary = true; }
+                else if (oc == '/' && n1 == '=') { oplen = 2; binary = true; }
+                else if (oc == '%' && n1 == '=') { oplen = 2; binary = true; }
+                else if (oc == '=' && n1 == '=') { oplen = 2; binary = true; }
+                else if (oc == '<' && n1 == '<') { oplen = (n2 == '=') ? 3 : 2; binary = true; }
+                else if (oc == '>' && n1 == '>') { oplen = (n2 == '=') ? 3 : 2; binary = true; }
+                else if (oc == '<' && n1 == '=') { oplen = 2; binary = true; }
+                else if (oc == '>' && n1 == '=') { oplen = 2; binary = true; }
+                else if (oc == '&' && (n1 == '&' || n1 == '=')) { oplen = 2; binary = true; }
+                else if (oc == '|' && (n1 == '|' || n1 == '=')) { oplen = 2; binary = true; }
+                else if (oc == '^' && n1 == '=') { oplen = 2; binary = true; }
+                else if (oc == '!' && n1 == '=') { oplen = 2; binary = true; }
+                else if (oc == '!' || oc == '~') { tight = true; }
+                else if (oc == '+' || oc == '-') {
+                    binary = fmtPrevOperandEnd(prev) &&
+                             !fmtPrevWordIsValueKeyword(out, outIdx);
+                }
+                else { binary = true; }
+
+                if (binary && !tight) {
+                    if (!appendFmtSpace(&out, &outIdx, &outCap)) { free(out); return NULL; }
+                }
+                for (int oi = 0; oi < oplen; oi++) {
+                    if (!appendFmtChar(&out, &outIdx, &outCap, p[oi])) { free(out); return NULL; }
+                }
+                p += oplen;
+                if (binary && !tight) {
+                    char nx = *p;
+                    if (nx && nx != '\n' && nx != '\r') {
+                        if (!appendFmtSpace(&out, &outIdx, &outCap)) { free(out); return NULL; }
+                    }
+                }
+                continue;
+            }
         }
 
         if (!appendFmtChar(&out, &outIdx, &outCap, *p++)) { free(out); return NULL; }
