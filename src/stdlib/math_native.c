@@ -180,6 +180,129 @@ static Value native_exp(int argCount, Value* args) {
     return NUMBER_VAL(exp(AS_NUMBER(args[0])));
 }
 
+
+// ---- Extended numeric helpers ----
+// clamp(x, lo, hi): lo <= x <= hi (returns null for non-numbers).
+static Value native_clamp(int argCount, Value* args) {
+    if (argCount < 3 || !IS_NUMBER(args[0]) || !IS_NUMBER(args[1]) || !IS_NUMBER(args[2])) {
+        return NIL_VAL;
+    }
+    double x = AS_NUMBER(args[0]);
+    double lo = AS_NUMBER(args[1]);
+    double hi = AS_NUMBER(args[2]);
+    if (x < lo) x = lo;
+    if (x > hi) x = hi;
+    return NUMBER_VAL(x);
+}
+
+static bool doubleToLongLong(double d, long long* out) {
+    if (!isfinite(d) || d > 9.0e18 || d < -9.0e18) return false;
+    *out = (long long)trunc(d);
+    return true;
+}
+
+static unsigned long long llMagnitude(long long v) {
+    return v < 0 ? (unsigned long long)(-(v + 1)) + 1ULL : (unsigned long long)v;
+}
+
+static unsigned long long ugcd(unsigned long long a, unsigned long long b) {
+    while (b != 0) {
+        unsigned long long t = a % b;
+        a = b;
+        b = t;
+    }
+    return a;
+}
+
+// gcd(a, b) / lcm(a, b): integer-valued, sign-insensitive.
+static Value native_gcd(int argCount, Value* args) {
+    if (argCount < 2) return NUMBER_VAL(0);
+    long long a, b;
+    if (!doubleToLongLong(AS_NUMBER(args[0]), &a) || !doubleToLongLong(AS_NUMBER(args[1]), &b)) {
+        return NIL_VAL;
+    }
+    return NUMBER_VAL((double)ugcd(llMagnitude(a), llMagnitude(b)));
+}
+
+static Value native_lcm(int argCount, Value* args) {
+    if (argCount < 2) return NUMBER_VAL(0);
+    long long a, b;
+    if (!doubleToLongLong(AS_NUMBER(args[0]), &a) || !doubleToLongLong(AS_NUMBER(args[1]), &b)) {
+        return NIL_VAL;
+    }
+    unsigned long long ua = llMagnitude(a);
+    unsigned long long ub = llMagnitude(b);
+    if (ua == 0 || ub == 0) return NUMBER_VAL(0);
+    return NUMBER_VAL((double)(ua / ugcd(ua, ub)) * (double)ub);
+}
+
+// sign(x): -1, 0, or 1.
+static Value native_sign(int argCount, Value* args) {
+    if (argCount < 1 || !IS_NUMBER(args[0])) return NUMBER_VAL(0);
+    double x = AS_NUMBER(args[0]);
+    if (isnan(x) || x == 0.0) return NUMBER_VAL(0);
+    return NUMBER_VAL(x > 0.0 ? 1 : -1);
+}
+
+static Value native_hypot(int argCount, Value* args) {
+    if (argCount < 2 || !IS_NUMBER(args[0]) || !IS_NUMBER(args[1])) return NUMBER_VAL(0);
+    return NUMBER_VAL(hypot(AS_NUMBER(args[0]), AS_NUMBER(args[1])));
+}
+
+static Value native_atan2(int argCount, Value* args) {
+    if (argCount < 2 || !IS_NUMBER(args[0]) || !IS_NUMBER(args[1])) return NUMBER_VAL(0);
+    return NUMBER_VAL(atan2(AS_NUMBER(args[0]), AS_NUMBER(args[1])));
+}
+
+static Value native_log2_fn(int argCount, Value* args) {
+    if (argCount < 1 || !IS_NUMBER(args[0])) return NIL_VAL;
+    double x = AS_NUMBER(args[0]);
+    if (x <= 0.0) return NIL_VAL;
+    return NUMBER_VAL(log2(x));
+}
+
+static Value native_log10_fn(int argCount, Value* args) {
+    if (argCount < 1 || !IS_NUMBER(args[0])) return NIL_VAL;
+    double x = AS_NUMBER(args[0]);
+    if (x <= 0.0) return NIL_VAL;
+    return NUMBER_VAL(log10(x));
+}
+
+static Value native_degrees(int argCount, Value* args) {
+    if (argCount < 1 || !IS_NUMBER(args[0])) return NUMBER_VAL(0);
+    return NUMBER_VAL(AS_NUMBER(args[0]) * 180.0 / M_PI);
+}
+
+static Value native_radians(int argCount, Value* args) {
+    if (argCount < 1 || !IS_NUMBER(args[0])) return NUMBER_VAL(0);
+    return NUMBER_VAL(AS_NUMBER(args[0]) * M_PI / 180.0);
+}
+
+static Value native_sinh(int argCount, Value* args) {
+    if (argCount < 1 || !IS_NUMBER(args[0])) return NUMBER_VAL(0);
+    return NUMBER_VAL(sinh(AS_NUMBER(args[0])));
+}
+
+static Value native_cosh(int argCount, Value* args) {
+    if (argCount < 1 || !IS_NUMBER(args[0])) return NUMBER_VAL(0);
+    return NUMBER_VAL(cosh(AS_NUMBER(args[0])));
+}
+
+static Value native_is_nan(int argCount, Value* args) {
+    if (argCount < 1 || !IS_NUMBER(args[0])) return BOOL_VAL(false);
+    return BOOL_VAL(isnan(AS_NUMBER(args[0])) != 0);
+}
+
+static Value native_is_inf(int argCount, Value* args) {
+    if (argCount < 1 || !IS_NUMBER(args[0])) return BOOL_VAL(false);
+    return BOOL_VAL(isinf(AS_NUMBER(args[0])) != 0);
+}
+
+static Value native_is_finite(int argCount, Value* args) {
+    if (argCount < 1 || !IS_NUMBER(args[0])) return BOOL_VAL(false);
+    return BOOL_VAL(isfinite(AS_NUMBER(args[0])) != 0);
+}
+
 static long long randIntInclusive(long long lo, long long hi) {
     if (lo >= hi) return lo;
     double span = (double)hi - (double)lo + 1.0;
@@ -442,6 +565,21 @@ ObjModule* create_std_math_module() {
     defineModuleFn(module, "relu", native_relu);
     defineModuleFn(module, "tanh", native_tanh);
     defineModuleFn(module, "transpose", native_transpose);
+    defineModuleFn(module, "clamp", native_clamp);
+    defineModuleFn(module, "gcd", native_gcd);
+    defineModuleFn(module, "lcm", native_lcm);
+    defineModuleFn(module, "sign", native_sign);
+    defineModuleFn(module, "hypot", native_hypot);
+    defineModuleFn(module, "atan2", native_atan2);
+    defineModuleFn(module, "log2", native_log2_fn);
+    defineModuleFn(module, "log10", native_log10_fn);
+    defineModuleFn(module, "degrees", native_degrees);
+    defineModuleFn(module, "radians", native_radians);
+    defineModuleFn(module, "sinh", native_sinh);
+    defineModuleFn(module, "cosh", native_cosh);
+    defineModuleFn(module, "is_nan", native_is_nan);
+    defineModuleFn(module, "is_inf", native_is_inf);
+    defineModuleFn(module, "is_finite", native_is_finite);
 
     pop(&vm); // module
     pop(&vm); // name
@@ -471,6 +609,21 @@ void register_math_globals(VM* pVM) {
     defineNative(pVM, "seed", native_seed);
     defineNative(pVM, "shuffle", native_shuffle);
     defineNative(pVM, "choice", native_choice);
+    defineNative(pVM, "clamp", native_clamp);
+    defineNative(pVM, "gcd", native_gcd);
+    defineNative(pVM, "lcm", native_lcm);
+    defineNative(pVM, "sign", native_sign);
+    defineNative(pVM, "hypot", native_hypot);
+    defineNative(pVM, "atan2", native_atan2);
+    defineNative(pVM, "log2", native_log2_fn);
+    defineNative(pVM, "log10", native_log10_fn);
+    defineNative(pVM, "degrees", native_degrees);
+    defineNative(pVM, "radians", native_radians);
+    defineNative(pVM, "sinh", native_sinh);
+    defineNative(pVM, "cosh", native_cosh);
+    defineNative(pVM, "is_nan", native_is_nan);
+    defineNative(pVM, "is_inf", native_is_inf);
+    defineNative(pVM, "is_finite", native_is_finite);
     defineNative(pVM, "sigmoid", native_sigmoid);
     defineNative(pVM, "relu", native_relu);
     defineNative(pVM, "tanh", native_tanh);
