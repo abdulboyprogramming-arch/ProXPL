@@ -60,6 +60,8 @@ void initVM(VM *pvm) {
     pvm->activeContextCount = 0;
     pvm->hasExceptionJump = false;
     pvm->hadRuntimeError = false;
+    pvm->exceptionUnwoundOuter = false;
+    pvm->unwindResumed = false;
     memset(&pvm->metrics, 0, sizeof(pvm->metrics));
     pvm->initString = copyString("init", 4);
     pvm->cliArgs = newList(); 
@@ -501,6 +503,7 @@ static InterpretResult runEx(VM* pvm, int targetFrameCount) {
     InterpretResult res = runExImpl(pvm, targetFrameCount);
     memcpy(&pvm->exceptionJump, &prevJump, sizeof(jmp_buf));
     pvm->hasExceptionJump = prevHasJump;
+    if (targetFrameCount == 0) pvm->unwindResumed = false;
     return res;
 }
 
@@ -545,6 +548,16 @@ static InterpretResult runExImpl(VM* pvm, int targetFrameCount) {
       // stale state leaks into later unrelated calls.
       LOAD_FRAME();
       pvm->hadRuntimeError = false;
+      if (pvm->frameCount <= targetFrameCount) {
+          // The handler is in a frame below the one this runEx
+          // invocation drives (a synchronously-called closure's
+          // exception unwound past the native that called it).
+          // Bail out: vmCallSync and the resuming OP handler
+          // continue at the handler without touching the stack,
+          // which raiseException already rewound there.
+          pvm->exceptionUnwoundOuter = true;
+          return INTERPRET_UNWOUND;
+      }
   }
 #ifdef _MSC_VER
 #pragma warning(pop)
@@ -1904,6 +1917,13 @@ static InterpretResult runExImpl(VM* pvm, int targetFrameCount) {
           STORE_FRAME();
           pvm->hadRuntimeError = false;
           Value result = native(argCount, stackTop - argCount);
+          if (pvm->exceptionUnwoundOuter) {
+              pvm->exceptionUnwoundOuter = false;
+              pvm->unwindResumed = true;
+              if (pvm->frameCount == 0) { resetStack(pvm); return INTERPRET_OK; }
+              LOAD_FRAME();
+              DISPATCH();
+          }
           if (pvm->hadRuntimeError) {
               return INTERPRET_RUNTIME_ERROR;
           }
@@ -2032,6 +2052,13 @@ static InterpretResult runExImpl(VM* pvm, int targetFrameCount) {
       int argCount = READ_BYTE();
       STORE_FRAME();
       if (!invoke(method, argCount, pvm)) {
+          if (pvm->exceptionUnwoundOuter) {
+              pvm->exceptionUnwoundOuter = false;
+              pvm->unwindResumed = true;
+              if (pvm->frameCount == 0) { resetStack(pvm); return INTERPRET_OK; }
+              LOAD_FRAME();
+              DISPATCH();
+          }
           return INTERPRET_RUNTIME_ERROR;
       }
       LOAD_FRAME();
@@ -2045,6 +2072,13 @@ static InterpretResult runExImpl(VM* pvm, int targetFrameCount) {
       int argCount = READ_BYTE();
       STORE_FRAME();
       if (!invoke(method, argCount, pvm)) {
+          if (pvm->exceptionUnwoundOuter) {
+              pvm->exceptionUnwoundOuter = false;
+              pvm->unwindResumed = true;
+              if (pvm->frameCount == 0) { resetStack(pvm); return INTERPRET_OK; }
+              LOAD_FRAME();
+              DISPATCH();
+          }
           return INTERPRET_RUNTIME_ERROR;
       }
       LOAD_FRAME();
@@ -2151,6 +2185,16 @@ static InterpretResult runExImpl(VM* pvm, int targetFrameCount) {
       pvm->frameCount--;
       if (pvm->frameCount <= targetFrameCount) {
         pvm->stackTop = stackTop;
+        if (targetFrameCount > 0 && pvm->unwindResumed) {
+            // An exception unwound past this loop's floor and an
+            // OP handler inside it resumed the outer handler; the
+            // script has in fact finished. Propagate UNWOUND so a
+            // sync caller re-signals instead of mistaking the
+            // leftover stack slot for a callback result.
+            pvm->unwindResumed = false;
+            pvm->exceptionUnwoundOuter = true;
+            return INTERPRET_UNWOUND;
+        }
         return INTERPRET_OK;
       }
       stackTop = frame->slots;
@@ -2214,6 +2258,13 @@ static InterpretResult runExImpl(VM* pvm, int targetFrameCount) {
       if (!tableGet(&pvm->importer.modules, name, &moduleVal)) {
           void* modPtr = NULL;
           if (!loadModule(&pvm->importer, name->chars, &modPtr)) {
+              if (pvm->exceptionUnwoundOuter) {
+                  pvm->exceptionUnwoundOuter = false;
+                  pvm->unwindResumed = true;
+                  if (pvm->frameCount == 0) { resetStack(pvm); return INTERPRET_OK; }
+                  LOAD_FRAME();
+                  DISPATCH();
+              }
               runtimeError(pvm, "Could not find module '%s'.", name->chars);
               return INTERPRET_RUNTIME_ERROR;
           }
@@ -2394,6 +2445,13 @@ static InterpretResult runExImpl(VM* pvm, int targetFrameCount) {
       if (!tableGet(&pvm->importer.modules, name, &moduleVal)) {
           void* modPtr = NULL;
           if (!loadModule(&pvm->importer, name->chars, &modPtr)) {
+              if (pvm->exceptionUnwoundOuter) {
+                  pvm->exceptionUnwoundOuter = false;
+                  pvm->unwindResumed = true;
+                  if (pvm->frameCount == 0) { resetStack(pvm); return INTERPRET_OK; }
+                  LOAD_FRAME();
+                  DISPATCH();
+              }
               runtimeError(pvm, "Could not find module '%s'.", name->chars);
               return INTERPRET_RUNTIME_ERROR;
           }
@@ -3387,9 +3445,10 @@ InterpretResult interpret(VM* pvm, const char* source) {
 // -- the same pattern module loading uses. Returns false when
 // the call failed: arity mismatch, an uncaught error inside the
 // callee (already reported), or the callee's exception unwinding
-// past this frame into an outer handler (a try/catch around the
-// native call -- known limitation of nested runEx driving; the
-// handler runs, then the script aborts via hadRuntimeError).
+// past this frame to an outer handler (INTERPRET_UNWOUND: the
+// stack is already rewound to the handler; touch nothing and let
+// the resuming OP handler continue there, so try/catch around
+// the native call behaves normally).
 // Native functions bypass the loop and are called directly.
 bool vmCallSync(VM* pvm, Value fn, int argCount, Value* args, Value* out) {
     if (IS_NATIVE(fn)) {
@@ -3405,6 +3464,9 @@ bool vmCallSync(VM* pvm, Value fn, int argCount, Value* args, Value* out) {
         return false;
     }
     InterpretResult res = runEx(pvm, floor);
+    if (res == INTERPRET_UNWOUND) {
+        return false; // handler is outside; stack already rewound there
+    }
     if (res != INTERPRET_OK || pvm->frameCount != floor) {
         pvm->stackTop = base;
         pvm->hadRuntimeError = true;

@@ -149,6 +149,7 @@ bool callValue(Value callee, int argCount, VM *pVM) {
       NativeFn native = AS_NATIVE(callee);
       pVM->hadRuntimeError = false;
       Value result = native(argCount, pVM->stackTop - argCount);
+      if (pVM->exceptionUnwoundOuter) return false; // outer handler resumes; no stack ops
       if (pVM->hadRuntimeError) return false;
       pVM->stackTop -= argCount + 1;
       push(pVM, result);

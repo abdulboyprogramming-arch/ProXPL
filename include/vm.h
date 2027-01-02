@@ -64,6 +64,14 @@ struct VM {
   jmp_buf exceptionJump;
   bool hasExceptionJump;
   bool hadRuntimeError;
+  // Set when a caught exception unwound past a nested runEx
+  // invocation (sync native callback). The resuming OP handler
+  // must LOAD_FRAME + DISPATCH at the handler without touching
+  // the rewound stack. unwindResumed records that such a resume
+  // happened inside the current run so OP_RETURN can propagate
+  // INTERPRET_UNWOUND across nested sync calls.
+  bool exceptionUnwoundOuter;
+  bool unwindResumed;
   
   // Observability / Metrics
   struct {
@@ -79,7 +87,12 @@ struct VM {
 typedef enum {
   INTERPRET_OK,
   INTERPRET_COMPILE_ERROR,
-  INTERPRET_RUNTIME_ERROR
+  INTERPRET_RUNTIME_ERROR,
+  // A caught exception unwound past a nested runEx invocation's
+  // frame floor; the handler lives in an outer frame. Internal
+  // to sync native callbacks (vmCallSync) -- never surfaces from
+  // the outermost interpret calls.
+  INTERPRET_UNWOUND
 } InterpretResult;
 
 extern PROX_API VM vm;

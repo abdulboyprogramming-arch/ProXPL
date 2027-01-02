@@ -79,7 +79,7 @@ static Value native_col_map(int argCount, Value* args) {
         seqElement(args[0], i, &item);
         Value mapped = item;
         int cr = callProxFn(fn, 1, &item, &mapped);
-        if (cr < 0) { pop(&vm); return NIL_VAL; }
+        if (cr < 0) { if (!vm.exceptionUnwoundOuter) pop(&vm); return NIL_VAL; }
         list_append(result, mapped);
     }
 
@@ -101,7 +101,7 @@ static Value native_col_filter(int argCount, Value* args) {
         seqElement(args[0], i, &item);
         Value r;
         int cr = callProxFn(fn, 1, &item, &r);
-        if (cr < 0) { pop(&vm); return NIL_VAL; }
+        if (cr < 0) { if (!vm.exceptionUnwoundOuter) pop(&vm); return NIL_VAL; }
         bool keep = (cr == 0) ? true : !isFalsey(r);
         if (keep) list_append(result, item);
     }
@@ -124,7 +124,7 @@ static Value native_col_reduce(int argCount, Value* args) {
         Value pair[2] = { acc, item };
         Value next;
         int cr = callProxFn(fn, 2, pair, &next);
-        if (cr < 0) { pop(&vm); return NIL_VAL; }
+        if (cr < 0) { if (!vm.exceptionUnwoundOuter) pop(&vm); return NIL_VAL; }
         if (cr == 1) {
             acc = next;
             vm.stackTop[-1] = acc;
@@ -559,7 +559,7 @@ static Value native_col_sort_by(int argCount, Value* args) {
         result = writeBackSorted(args[0], vals, n);
     }
     free(vals);
-    pop(&vm); // keysList
+    if (!vm.exceptionUnwoundOuter) pop(&vm); // keysList
     return result;
 }
 
@@ -685,8 +685,8 @@ Value native_global_sorted(int argCount, Value* args) {
         if (ok && !sortValuesStable(result->items, result->count, keysList->items, NIL_VAL)) {
             ok = false;
         }
-        pop(&vm); // keysList
-        if (!ok) { pop(&vm); return NIL_VAL; }
+        if (!vm.exceptionUnwoundOuter) pop(&vm); // keysList
+        if (!ok) { if (!vm.exceptionUnwoundOuter) pop(&vm); return NIL_VAL; }
     } else if (result->count > 1) {
         qsort(result->items, (size_t)result->count, sizeof(Value), compareProxValues);
     }
