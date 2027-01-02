@@ -97,4 +97,24 @@ assertEq("abcdef".slice(0, 99), "abcdef", "string.slice clamps end");
 assertEq(to_string(m[0:2]), "[[1, 2], [3, 4]]", "ND tensor slice keeps rows");
 assertEq(to_string(m[::-1]), "[[9, 9], [3, 4], [1, 2]]", "ND tensor reversed slice");
 
+// ---- safe-index slices recv?.[a:b:c] ----
+assertEq(to_string(xs?.[1:3]), "[20, 30]", "safe slice on tensor");
+assertEq(to_string(xs?.[::-1]), "[50, 40, 30, 20, 10]", "safe reversed slice");
+let nothing = null;
+assertEq(nothing?.[1:2], null, "safe slice on null is null");
+let holder = {"a": [1, 2, 3, 4]};
+assertEq(to_string(holder?.a?.[1:3]), "[2, 3]", "chained safe slice");
+assertEq(to_string(holder?.missing?.[0:1]), "null", "safe slice through missing property");
+let sideCalls = 0;
+func side() {
+    sideCalls = sideCalls + 1;
+    return 2;
+}
+let skipped = nothing?.[0:side()];
+assertEq(skipped, null, "safe slice null result");
+assertEq(sideCalls, 0, "safe slice skips bounds when null");
+let taken = xs?.[0:side()];
+assertEq(to_string(taken), "[10, 20]", "safe slice evaluates bounds when non-null");
+assertEq(sideCalls, 1, "safe slice bound evaluated once");
+
 print("All indexing/slice tests passed.");

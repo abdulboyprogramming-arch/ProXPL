@@ -1943,6 +1943,21 @@ static Expr *cloneSimpleExpr(Expr *expr) {
       if (!inner) return NULL;
       return createGroupingExpr(inner, expr->line, expr->column);
     }
+    case EXPR_SAFE_GET: {
+      Expr *obj = cloneSimpleExpr(expr->as.safe_get.object);
+      if (!obj) return NULL;
+      return createSafeGetExpr(obj, expr->as.safe_get.name, expr->line, expr->column);
+    }
+    case EXPR_SAFE_INDEX: {
+      Expr *tgt = cloneSimpleExpr(expr->as.safe_index.target);
+      Expr *idx = cloneSimpleExpr(expr->as.safe_index.index);
+      if (!tgt || !idx) {
+        freeExpr(tgt);
+        freeExpr(idx);
+        return NULL;
+      }
+      return createSafeIndexExpr(tgt, idx, expr->line, expr->column);
+    }
     default:
       return NULL;
   }
@@ -2334,9 +2349,44 @@ static Expr *call(Parser *p) {
     } else if (match(p, 1, TOKEN_QUESTION_DOT)) {
       int line = previous(p).line;
       if (match(p, 1, TOKEN_LEFT_BRACKET)) {
-        Expr *index = expression(p);
-        consume(p, TOKEN_RIGHT_BRACKET, "Expect ']' after ?. index.");
-        expr = createSafeIndexExpr(expr, index, line, 0);
+        Expr *sliceStart = NULL;
+        if (!check(p, TOKEN_COLON)) sliceStart = expression(p);
+        if (match(p, 1, TOKEN_COLON)) {
+          // Safe slice recv?.[a:b:c] desugars to
+          // recv == null ? null : $seq_slice(recv, a, b, c).
+          // The receiver is needed twice, so only simple receivers
+          // (variable/property/index/safe-navigation chains) clone.
+          Expr *recvClone = cloneSimpleExpr(expr);
+          Expr *sliceEnd = NULL;
+          Expr *sliceStep = NULL;
+          if (!check(p, TOKEN_RIGHT_BRACKET) && !check(p, TOKEN_COLON)) {
+            sliceEnd = expression(p);
+          }
+          if (match(p, 1, TOKEN_COLON) && !check(p, TOKEN_RIGHT_BRACKET)) {
+            sliceStep = expression(p);
+          }
+          consume(p, TOKEN_RIGHT_BRACKET, "Expect ']' after slice.");
+          if (recvClone) {
+            ExprList *sliceArgs = createExprList();
+            appendExpr(sliceArgs, recvClone);
+            appendExpr(sliceArgs, sliceStart ? sliceStart : createLiteralExpr(NIL_VAL, line, 0));
+            appendExpr(sliceArgs, sliceEnd ? sliceEnd : createLiteralExpr(NIL_VAL, line, 0));
+            appendExpr(sliceArgs, sliceStep ? sliceStep : createLiteralExpr(NIL_VAL, line, 0));
+            Expr *sliceCall = createCallExpr(createVariableExpr("$seq_slice", line, 0), sliceArgs, line, 0);
+            Expr *nullCheck = createBinaryExpr(expr, "==", createLiteralExpr(NULL_VAL, line, 0), line, 0);
+            expr = createTernaryExpr(nullCheck, createLiteralExpr(NULL_VAL, line, 0), sliceCall, line, 0);
+          } else {
+            parserError(p, "Safe slice requires a simple receiver expression.");
+            freeExpr(expr);
+            freeExpr(sliceStart);
+            freeExpr(sliceEnd);
+            freeExpr(sliceStep);
+            expr = createLiteralExpr(NULL_VAL, line, 0);
+          }
+        } else {
+          consume(p, TOKEN_RIGHT_BRACKET, "Expect ']' after ?. index.");
+          expr = createSafeIndexExpr(expr, sliceStart, line, 0);
+        }
       } else if (check(p, TOKEN_IDENTIFIER) || isIdentLikeKeyword(peek(p).type) || isUiSoftIdent(p, peek(p).type)) {
         Token name = advance(p);
         char *nameStr = tokenToString(name);
