@@ -1,0 +1,108 @@
+// Regression tests for spread in method calls and `new`:
+//  * obj.method(...seq) dispatches through OP_INVOKE_SPREAD for
+//    every receiver kind: instances (with `this`), classes,
+//    modules, and builtin receivers (list/tensor/string/dict)
+//  * recv?.method(...seq) works too (null-safe via
+//    OP_INVOKE_SPREAD on the non-null path)
+//  * new Cls(...seq) constructs via $call_spread (EXPR_NEW is a
+//    plain class call), subclasses included
+//  * $call_spread accepts closures, natives, classes, and bound
+//    methods; exceptions inside spread-called methods unwind to
+//    outer handlers with the stack intact
+//  * tensor literals do NOT gain a fake .push in general: the
+//    tensor push/pop method dispatch used here is the same one
+//    plain (non-spread) method calls use
+
+func assertEq(actual, expected, message) {
+    if (actual == expected) {
+        print("PASS: " + message);
+    } else {
+        print("FAIL: " + message + " (got " + to_string(actual) + ", want " + to_string(expected) + ")");
+        exit(1);
+    }
+}
+
+func attempt(f) {
+    try {
+        f();
+        return false;
+    } catch (e) {
+        return true;
+    }
+}
+
+class Counter {
+    func init(start) {this.n = start; }
+    func add(a, b) {this.n = this.n + a + b; return this.n; }
+    func get() {return this.n; }
+}
+
+let c = Counter(10);
+assertEq(c.add(...[1, 2]), 13, "instance method spread binds this");
+assertEq(c.add(100, ...[1000]), 1113, "method spread at tail");
+assertEq(c.get(...[]), 1113, "method spread empty");
+
+let words = ["a"];
+words.push(...["b"]);
+assertEq(to_string(words), "[\"a\", \"b\"]", "list builtin method spread");
+
+let nums = [1, 2];
+nums.push(...[3]);
+assertEq(to_string(nums), "[1, 2, 3]", "tensor builtin method spread (push)");
+assertEq(nums.pop(...[]), 3.0, "tensor builtin method spread (pop)");
+
+assertEq("abc".upper(...[]), "ABC", "string builtin method spread");
+let d = {"k": 5};
+assertEq(to_string(d.keys(...[])), "[\"k\"]", "dict builtin method spread");
+
+let nada = null;
+assertEq(nada?.get(...[]), null, "safe invoke spread on null receiver");
+assertEq(c?.get(...[]), 1113, "safe invoke spread on live receiver");
+
+// ---- new spread ----
+class Pt {
+    func init(x, y) {this.x = x; this.y = y; }
+}
+let p1 = new Pt(...[3, 4]);
+assertEq(p1.x, 3, "new spread first arg");
+assertEq(p1.y, 4, "new spread second arg");
+let p2 = new Pt(30, ...[40]);
+assertEq(p2.x + p2.y, 70, "new spread tail");
+
+class SubPt extends Pt {
+    func init(x, y) {this.x = x; this.y = y; this.tag = "sub"; }
+}
+let s1 = new SubPt(...[7, 8]);
+assertEq(s1.tag, "sub", "new spread subclass init runs");
+assertEq(s1.x + s1.y, 15, "new spread subclass args");
+
+// plain spread calls on classes and bound methods
+let K = Pt;
+let pk = K(...[1, 2]);
+assertEq(pk.y, 2, "spread call on class value constructs");
+let gm = c.get;
+assertEq(gm(...[]), 1113, "spread call on bound method");
+
+// ---- evaluation order ----
+let order = [];
+func mark(v) {push(order, v); return v; }
+class Acc3 {
+    func take(a, b, cc) {return a + b + cc; }
+}
+let acc3 = Acc3();
+assertEq(acc3.take(mark(1), ...[mark(2), mark(3)]), 6, "method spread result");
+assertEq(to_string(order), "[1, 2, 3]", "method spread evaluates left-to-right once");
+
+// ---- errors ----
+assertEq(attempt(func() {return c.add(...[1]); }), true, "method spread arity errors");
+assertEq(attempt(func() {return c.nope(...[]); }), true, "undefined method spread errors");
+class Boom {
+    func go(x) {throw "method-boom"; }
+}
+let bo = Boom();
+let caught = "";
+try {bo.go(...[1]); } catch (e) {caught = e; }
+assertEq(caught, "method-boom", "throw inside spread method unwinds to catch");
+assertEq(c.get(), 1113, "vm healthy after method-spread errors");
+
+print("DONE test_method_spread");

@@ -305,6 +305,7 @@ Expr *createSafeInvokeExpr(Expr *object, const char *name, ExprList *arguments, 
   expr->as.safe_invoke.object = object;
   expr->as.safe_invoke.name = name ? strdup(name) : NULL;
   expr->as.safe_invoke.arguments = arguments;
+  expr->as.safe_invoke.spread = false;
   return expr;
 }
 
@@ -313,6 +314,7 @@ Expr *createInvokeExpr(Expr *object, const char *name, ExprList *arguments, int 
   expr->as.invoke.object = object;
   expr->as.invoke.name = name ? strdup(name) : NULL;
   expr->as.invoke.arguments = arguments;
+  expr->as.invoke.spread = false;
   return expr;
 }
 
@@ -839,6 +841,7 @@ void freeExpr(Expr *expr) {
     freeStringList(expr->as.lambda.params);
     freeStmtList(expr->as.lambda.body);
     freeExprList(expr->as.lambda.paramDefaults);
+    if (expr->as.lambda.variadicName) free(expr->as.lambda.variadicName);
     break;
   case EXPR_AWAIT:
     freeExpr(expr->as.await_expr.expression);
@@ -919,6 +922,7 @@ void freeStmt(Stmt *stmt) {
     if (stmt->as.func_decl.params) freeStringList(stmt->as.func_decl.params);
     if (stmt->as.func_decl.paramTypes) freeStringList(stmt->as.func_decl.paramTypes);
     freeExprList(stmt->as.func_decl.paramDefaults);
+    if (stmt->as.func_decl.variadicName) free(stmt->as.func_decl.variadicName);
     if (stmt->as.func_decl.body) freeStmtList(stmt->as.func_decl.body);
     if (stmt->as.func_decl.contextCondition) freeExpr(stmt->as.func_decl.contextCondition);
     if (stmt->as.func_decl.genericParams) freeStringList(stmt->as.func_decl.genericParams);

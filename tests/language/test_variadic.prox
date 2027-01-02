@@ -1,0 +1,97 @@
+// Regression tests for variadic parameters `...name`:
+//  * trailing ...rest collects overflow arguments into a list
+//    (empty when none), on functions, lambdas, and methods
+//  * works with defaulted fixed parameters (defaults fill gaps
+//    before overflow collection; ...rest after a default is
+//    exempt from the required-after-default parse error)
+//  * rest forwards naturally through spread calls f(...rest)
+//  * too-few-arguments is a catchable runtime error; the type
+//    checker accepts extra arguments for declared variadics
+//  * variadic self-tail-calls stay correct (ordinary frames)
+//  * parse errors: variadic not last, variadic with a default,
+//    missing variadic name
+
+func assertEq(actual, expected, message) {
+    if (actual == expected) {
+        print("PASS: " + message);
+    } else {
+        print("FAIL: " + message + " (got " + to_string(actual) + ", want " + to_string(expected) + ")");
+        exit(1);
+    }
+}
+
+func attempt(f) {
+    try {
+        f();
+        return false;
+    } catch (e) {
+        return true;
+    }
+}
+
+func total(...nums) {
+    let s = 0;
+    for (n in nums) {s = s + n; }
+    return s;
+}
+assertEq(total(), 0, "variadic with no args is empty list");
+assertEq(total(5), 5, "variadic one arg");
+assertEq(total(1, 2, 3, 4), 10, "variadic many args");
+func ident(...xs) {return xs; }
+assertEq(to_string(ident("x", true, null)), "[\"x\", true, null]", "variadic accepts any values");
+
+func firstPlus(first, ...rest) {return first + len(rest); }
+assertEq(firstPlus(10), 10, "fixed + variadic, none overflow");
+assertEq(firstPlus(10, 1, 2, 3), 13, "fixed + variadic overflow");
+
+func withDef(a = 5, ...rest) {return [a, rest]; }
+assertEq(to_string(withDef()), "[5, []]", "default fills, rest empty");
+assertEq(to_string(withDef(1)), "[1, []]", "fixed supplied, rest empty");
+assertEq(to_string(withDef(1, 2, 3)), "[1, [2, 3]]", "overflow after defaulted fixed");
+
+func midDef(a, b = 20, ...rest) {return [a, b, rest]; }
+assertEq(to_string(midDef(1)), "[1, 20, []]", "middle default, rest empty");
+assertEq(to_string(midDef(1, 2, 3, 4)), "[1, 2, [3, 4]]", "middle default supplied, rest overflows");
+
+let lam = func(...args) {return len(args); };
+assertEq(lam(1, 2, 3), 3, "lambda variadic");
+assertEq(lam(), 0, "lambda variadic empty");
+let lamFixed = func(a, ...rest) {return rest; };
+assertEq(to_string(lamFixed(9, 8, 7)), "[8, 7]", "lambda fixed + variadic");
+
+func sumViaSpread(...rest) {return total(...rest); }
+assertEq(sumViaSpread(4, 5, 6), 15, "forward rest through spread call");
+
+class Acc {
+    func init() {this.base = 100; }
+    func sumAll(...ns) {
+        let s = this.base;
+        for (n in ns) {s = s + n; }
+        return s;
+    }
+}
+let acc = Acc();
+assertEq(acc.sumAll(1, 2, 3), 106, "method variadic via invoke binds this");
+let boundSum = acc.sumAll;
+assertEq(boundSum(10, 20), 130, "bound method variadic");
+assertEq(acc.sumAll(...[5, 5]), 110, "method variadic via spread call");
+
+// rest list is a fresh list per call
+func fresh(...items) {return items; }
+let r1 = fresh(1);
+push(r1, 99);
+assertEq(to_string(fresh(1)), "[1]", "each call gets a fresh rest list");
+
+// recursion through variadic tail calls
+func countdown(n, ...rest) {
+    if (n <= 0) {return len(rest); }
+    return countdown(n - 1, ...rest, n);
+}
+assertEq(countdown(3), 3, "variadic tail recursion accumulates");
+assertEq(countdown(0, 9, 9), 2, "variadic tail recursion base case");
+
+assertEq(attempt(func() {return firstPlus(); }), true, "too few args for fixed param errors");
+assertEq(attempt(func() {return midDef(); }), true, "too few args with defaults+variadic errors");
+assertEq(total(1, 2), 3, "vm healthy after arity errors");
+
+print("DONE test_variadic");

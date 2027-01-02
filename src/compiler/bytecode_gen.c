@@ -582,6 +582,13 @@ static void genExpr(BytecodeGen* gen, Expr* expr) {
         }
         case EXPR_INVOKE: {
             genExpr(gen, expr->as.invoke.object);
+            Value nameVal = OBJ_VAL(copyString(expr->as.invoke.name, strlen(expr->as.invoke.name)));
+            if (expr->as.invoke.spread) {
+                // arguments[0] is the built argument-list expression.
+                genExpr(gen, expr->as.invoke.arguments->items[0]);
+                emitConstOp(gen, OP_INVOKE_SPREAD, OP_INVOKE_SPREAD_LONG, nameVal, expr->line);
+                break;
+            }
             int argCount = 0;
             if (expr->as.invoke.arguments) {
                 argCount = expr->as.invoke.arguments->count;
@@ -594,7 +601,6 @@ static void genExpr(BytecodeGen* gen, Expr* expr) {
                     genExpr(gen, expr->as.invoke.arguments->items[i]);
                 }
             }
-            Value nameVal = OBJ_VAL(copyString(expr->as.invoke.name, strlen(expr->as.invoke.name)));
             emitConstOp(gen, OP_INVOKE, OP_INVOKE_LONG, nameVal, expr->line);
             emitByte(gen, (uint8_t)argCount, expr->line);
             break;
@@ -712,6 +718,12 @@ static void genExpr(BytecodeGen* gen, Expr* expr) {
             writeChunk(gen->chunk, 0xff, 0); writeChunk(gen->chunk, 0xff, 0);
             int nilJump = gen->chunk->count - 2;
             Value nameVal = OBJ_VAL(copyString(expr->as.safe_invoke.name, strlen(expr->as.safe_invoke.name)));
+            if (expr->as.safe_invoke.spread) {
+                // Stack: [receiver]; build the argument list and
+                // dispatch via OP_INVOKE_SPREAD (same stack shape).
+                genExpr(gen, expr->as.safe_invoke.arguments->items[0]);
+                emitConstOp(gen, OP_INVOKE_SPREAD, OP_INVOKE_SPREAD_LONG, nameVal, expr->line);
+            } else {
             emitConstOp(gen, OP_GET_PROPERTY, OP_GET_PROPERTY_LONG, nameVal, expr->line);
             int argCount = 0;
             if (expr->as.safe_invoke.arguments) {
@@ -727,6 +739,7 @@ static void genExpr(BytecodeGen* gen, Expr* expr) {
             }
             writeChunk(gen->chunk, OP_CALL, expr->line);
             writeChunk(gen->chunk, (uint8_t)argCount, expr->line);
+            }
             writeChunk(gen->chunk, OP_JUMP, expr->line);
             writeChunk(gen->chunk, 0xff, 0); writeChunk(gen->chunk, 0xff, 0);
             int endJump = gen->chunk->count - 2;
@@ -848,6 +861,10 @@ static void genExpr(BytecodeGen* gen, Expr* expr) {
                             funcCompiler.function->minArity--;
                         }
                     }
+                }
+                if (expr->as.lambda.variadicName) {
+                    funcCompiler.function->variadicParam = funcCompiler.function->arity - 1;
+                    funcCompiler.function->minArity--;
                 }
             }
             if (expr->as.lambda.body) {
@@ -1040,6 +1057,10 @@ static void genFunctionWithRole(BytecodeGen* gen, Stmt* stmt, bool defineVar, bo
                      funcCompiler.function->minArity--;
                  }
              }
+         }
+         if (stmt->as.func_decl.variadicName) {
+             funcCompiler.function->variadicParam = funcCompiler.function->arity - 1;
+             funcCompiler.function->minArity--;
          }
     }
 

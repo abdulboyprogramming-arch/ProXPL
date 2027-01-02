@@ -201,6 +201,24 @@ int disassembleInstruction(Chunk *chunk, int offset) {
     printf(" %d args\n", chunk->code[cur]);
     return cur + 1;
   }
+  case OP_INVOKE_SPREAD: return constantInstruction("OP_INVOKE_SPREAD", chunk, offset);
+  case OP_INVOKE_SPREAD_LONG: {
+    if (offset + 3 >= chunk->count) {
+      printf("%-16s <truncated>\n", "OP_INVOKE_SPREAD_LONG");
+      return chunk->count;
+    }
+    int cur = offset + 1;
+    uint32_t constant = (uint32_t)chunk->code[cur] | ((uint32_t)chunk->code[cur + 1] << 8) | ((uint32_t)chunk->code[cur + 2] << 16);
+    cur += 3;
+    printf("%-16s %4u ", "OP_INVOKE_SPREAD_LONG", constant);
+    if (constant < (uint32_t)chunk->constants.count) {
+      printValue(chunk->constants.values[constant]);
+    } else {
+      printf("<invalid>");
+    }
+    printf("\n");
+    return cur;
+  }
   case OP_SUPER_INVOKE:  return invokeInstruction("OP_SUPER_INVOKE", chunk, offset);
   case OP_CLOSURE: {
     if (offset + 1 >= chunk->count) {

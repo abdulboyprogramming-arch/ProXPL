@@ -90,17 +90,50 @@ bool bindMethod(struct ObjClass *klass, ObjString *name, VM *pVM) {
   return true;
 }
 
-bool call(ObjClosure *closure, int argCount, VM *pVM) {
-  if (argCount < closure->function->minArity || argCount > closure->function->arity) {
-    if (closure->function->minArity == closure->function->arity) {
+// Validates arity and normalizes the argument slots above the
+// callee slot (at pVM->stackTop - argCount - 1): pads missing
+// defaulted params with nil; for variadic functions collects
+// overflow arguments into a list placed in the variadic slot (an
+// empty list when none overflow). On success exactly
+// function->arity argument slots follow the callee slot.
+// Returns false with the error already raised.
+bool prepareCallArgs(ObjClosure *closure, int argCount, VM *pVM) {
+  ObjFunction* fn = closure->function;
+  bool variadic = fn->variadicParam >= 0;
+  if (argCount < fn->minArity || (!variadic && argCount > fn->arity)) {
+    if (variadic && argCount < fn->minArity) {
+      runtimeError(pVM, "Expected at least %d arguments but got %d.",
+                   fn->minArity, argCount);
+    } else if (fn->minArity == fn->arity) {
       runtimeError(pVM, "Expected %d arguments but got %d.",
-                   closure->function->arity, argCount);
+                   fn->arity, argCount);
     } else {
       runtimeError(pVM, "Expected between %d and %d arguments but got %d.",
-                   closure->function->minArity, closure->function->arity, argCount);
+                   fn->minArity, fn->arity, argCount);
     }
     return false;
   }
+  if (!variadic) {
+    for (int pi = argCount; pi < fn->arity; pi++) push(pVM, NIL_VAL);
+    return true;
+  }
+  int fixed = fn->arity - 1;
+  if (argCount > fixed) {
+    Value* base = pVM->stackTop - argCount;
+    ObjList* rest = newList();
+    push(pVM, OBJ_VAL(rest));
+    for (int i = fixed; i < argCount; i++) appendToList(rest, base[i]);
+    base[fixed] = OBJ_VAL(rest);
+    pVM->stackTop = base + fixed + 1;
+  } else {
+    for (int pi = argCount; pi < fixed; pi++) push(pVM, NIL_VAL);
+    push(pVM, OBJ_VAL(newList()));
+  }
+  return true;
+}
+
+bool call(ObjClosure *closure, int argCount, VM *pVM) {
+  if (!prepareCallArgs(closure, argCount, pVM)) return false;
 
   if (pVM->frameCount == FRAMES_MAX) {
     runtimeError(pVM, "Stack overflow.");
@@ -108,10 +141,6 @@ bool call(ObjClosure *closure, int argCount, VM *pVM) {
   }
 
   if (pVM->metrics.profileMode) pVM->metrics.functionCalls++;
-
-  for (int pi = argCount; pi < closure->function->arity; pi++) {
-    push(pVM, NIL_VAL);
-  }
   CallFrame *frame = &pVM->frames[pVM->frameCount++];
   frame->closure = closure;
   frame->ip = closure->function->chunk.code;
@@ -209,9 +238,9 @@ static bool tryBuiltinMethod(VM* pVM, Value receiver, ObjString* name, int argCo
     nativeName = "$str_ends_with";
   } else if (IS_STRING(receiver) && strcmp(m, "slice") == 0) {
     nativeName = "$seq_slice";
-  } else if (IS_LIST(receiver) && strcmp(m, "push") == 0) {
+  } else if ((IS_LIST(receiver) || IS_TENSOR(receiver)) && strcmp(m, "push") == 0) {
     nativeName = "push";
-  } else if (IS_LIST(receiver) && strcmp(m, "pop") == 0) {
+  } else if ((IS_LIST(receiver) || IS_TENSOR(receiver)) && strcmp(m, "pop") == 0) {
     nativeName = "pop";
   } else if (IS_DICTIONARY(receiver) && strcmp(m, "keys") == 0) {
     nativeName = "keys";

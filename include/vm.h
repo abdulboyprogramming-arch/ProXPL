@@ -130,6 +130,7 @@ struct ObjUpvalue *captureUpvalue(Value *local, VM *vm);
 bool invokeFromClass(struct ObjClass *klass, struct ObjString *name, int argCount, VM *vm);
 bool invoke(struct ObjString *name, int argCount, VM *vm);
 bool callValue(Value callee, int argCount, VM *vm);
+bool prepareCallArgs(struct ObjClosure *closure, int argCount, VM *vm);
 // Synchronously calls fn(args) from within a native function,
 // driving the interpreter loop until the callee returns. Used by
 // natives that take ProXPL callbacks (std.native.collections).

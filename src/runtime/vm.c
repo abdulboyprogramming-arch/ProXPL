@@ -531,6 +531,31 @@ static InterpretResult runEx(VM* pvm, int targetFrameCount) {
     return res;
 }
 
+// OP_INVOKE_SPREAD support: stack is [receiver, argsList];
+// expands the list elements above it, drops the list slot, then
+// invokes -- identical dispatch to OP_INVOKE (instances, classes,
+// modules, builtin receivers). Operates on pvm->stackTop; the
+// caller STORE_FRAMEs before and LOAD_FRAMEs after.
+static bool invokeSpread(VM* pvm, ObjString* method) {
+    if (!IS_LIST(pvm->stackTop[-1])) {
+        runtimeError(pvm, "Method spread arguments must be a list.");
+        return false;
+    }
+    ObjList* argList = AS_LIST(pvm->stackTop[-1]);
+    int argCount = argList->count;
+    if ((pvm->stack + STACK_MAX) - pvm->stackTop < argCount) {
+        runtimeError(pvm, "Stack overflow.");
+        return false;
+    }
+    for (int i = 0; i < argCount; i++) push(pvm, argList->items[i]);
+    // Remove the list slot: [receiver, list, args...] ->
+    // [receiver, args...] (receiver stays put, args shift down 1).
+    memmove(&pvm->stackTop[-argCount - 1], &pvm->stackTop[-argCount],
+            sizeof(Value) * (size_t)argCount);
+    pvm->stackTop--;
+    return invoke(method, argCount, pvm);
+}
+
 static InterpretResult runExImpl(VM* pvm, int targetFrameCount) {
   CallFrame* frame = &pvm->frames[pvm->frameCount - 1];
   
@@ -651,6 +676,8 @@ static InterpretResult runExImpl(VM* pvm, int targetFrameCount) {
       [OP_CALL] = &&DO_OP_CALL,
       [OP_INVOKE] = &&DO_OP_INVOKE,
       [OP_INVOKE_LONG] = &&DO_OP_INVOKE_LONG,
+      [OP_INVOKE_SPREAD] = &&DO_OP_INVOKE_SPREAD,
+      [OP_INVOKE_SPREAD_LONG] = &&DO_OP_INVOKE_SPREAD_LONG,
       [OP_TAIL_CALL_SELF] = &&DO_OP_TAIL_CALL_SELF,
       [OP_SUPER_INVOKE] = &&DO_OP_SUPER_INVOKE,
       [OP_CLOSURE] = &&DO_OP_CLOSURE,
@@ -1598,9 +1625,34 @@ static InterpretResult runExImpl(VM* pvm, int targetFrameCount) {
               runtimeError(pvm, "Operands must be numbers or strings.");
               return INTERPRET_RUNTIME_ERROR;
           }
+      } else if (IS_LIST(stackTop[-2]) && IS_LIST(stackTop[-1])) {
+          // List concatenation [a] + [b] on list values builds a
+          // new list (tensor literals stay elementwise below).
+          STORE_FRAME();
+          ObjList* la = AS_LIST(stackTop[-2]);
+          ObjList* lb = AS_LIST(stackTop[-1]);
+          ObjList* result = newList();
+          push(pvm, OBJ_VAL(result));
+          for (int i = 0; i < la->count; i++) appendToList(result, la->items[i]);
+          for (int i = 0; i < lb->count; i++) appendToList(result, lb->items[i]);
+          pop(pvm); // result temp root
+          pop(pvm); // b
+          // pvm->stackTop, not the register: push/pop above moved
+          // the VM's top; LOAD_FRAME resyncs the register.
+          pvm->stackTop[-1] = OBJ_VAL(result);
+          LOAD_FRAME();
       } else if (IS_TENSOR(stackTop[-1]) || IS_TENSOR(stackTop[-2])) {
           STORE_FRAME();
-          if (performTensorArithmetic(pvm, '+')) { LOAD_FRAME(); DISPATCH(); }
+          if (performTensorArithmetic(pvm, '+')) {
+              // performTensorArithmetic returns true even when it
+              // raised (e.g. shape mismatch); an uncaught error
+              // there must abort, not fall through to DISPATCH
+              // with the operands still on the stack.
+              if (pvm->hadRuntimeError) return INTERPRET_RUNTIME_ERROR;
+              LOAD_FRAME(); DISPATCH();
+          }
+          runtimeError(pvm, "Operands must be numbers or strings.");
+          return INTERPRET_RUNTIME_ERROR;
       } else if (IS_STRING(stackTop[-2]) || IS_STRING(stackTop[-1])) {
           STORE_FRAME();
           stackTop[-2] = valueToObjString(stackTop[-2]);
@@ -1634,7 +1686,10 @@ static InterpretResult runExImpl(VM* pvm, int targetFrameCount) {
           }
       } else {
           STORE_FRAME();
-          if (performTensorArithmetic(pvm, '-')) { LOAD_FRAME(); DISPATCH(); }
+          if (performTensorArithmetic(pvm, '-')) {
+              if (pvm->hadRuntimeError) return INTERPRET_RUNTIME_ERROR;
+              LOAD_FRAME(); DISPATCH();
+          }
           runtimeError(pvm, "Operands must be numbers.");
           return INTERPRET_RUNTIME_ERROR;
       }
@@ -1732,7 +1787,10 @@ static InterpretResult runExImpl(VM* pvm, int targetFrameCount) {
           stackTop -= 2;
       } else {
           STORE_FRAME();
-          if (performTensorArithmetic(pvm, '*')) { LOAD_FRAME(); DISPATCH(); }
+          if (performTensorArithmetic(pvm, '*')) {
+              if (pvm->hadRuntimeError) return INTERPRET_RUNTIME_ERROR;
+              LOAD_FRAME(); DISPATCH();
+          }
           runtimeError(pvm, "Operands must be numbers.");
           return INTERPRET_RUNTIME_ERROR;
       }
@@ -1763,7 +1821,10 @@ static InterpretResult runExImpl(VM* pvm, int targetFrameCount) {
           }
       } else {
           STORE_FRAME();
-          if (performTensorArithmetic(pvm, '/')) { LOAD_FRAME(); DISPATCH(); }
+          if (performTensorArithmetic(pvm, '/')) {
+              if (pvm->hadRuntimeError) return INTERPRET_RUNTIME_ERROR;
+              LOAD_FRAME(); DISPATCH();
+          }
           runtimeError(pvm, "Operands must be numbers.");
           return INTERPRET_RUNTIME_ERROR;
       }
@@ -1931,22 +1992,15 @@ static InterpretResult runExImpl(VM* pvm, int targetFrameCount) {
   CASE_OP(OP_CALL_SELF) {
       int argCount = READ_BYTE();
       ObjClosure* closure = frame->closure;
-      if (argCount < closure->function->minArity || argCount > closure->function->arity) {
-          STORE_FRAME();
-          if (closure->function->minArity == closure->function->arity) {
-              runtimeError(pvm, "Expected %d arguments but got %d.", closure->function->arity, argCount);
-          } else {
-              runtimeError(pvm, "Expected between %d and %d arguments but got %d.", closure->function->minArity, closure->function->arity, argCount);
-          }
-          return INTERPRET_RUNTIME_ERROR;
-      }
+      STORE_FRAME();
+      if (!prepareCallArgs(closure, argCount, pvm)) return INTERPRET_RUNTIME_ERROR;
+      LOAD_FRAME();
       if (pvm->frameCount == FRAMES_MAX) {
           STORE_FRAME();
           runtimeError(pvm, "Stack overflow.");
           return INTERPRET_RUNTIME_ERROR;
       }
       frame->ip = ip;
-      for (int pi = argCount; pi < closure->function->arity; pi++) PUSH(NIL_VAL);
       frame = &pvm->frames[pvm->frameCount++];
       frame->closure = closure;
       frame->ip = closure->function->chunk.code;
@@ -1961,22 +2015,15 @@ static InterpretResult runExImpl(VM* pvm, int targetFrameCount) {
       Value callee = stackTop[-argCount - 1];
       if (IS_CLOSURE(callee)) {
           ObjClosure* closure = AS_CLOSURE(callee);
-          if (argCount < closure->function->minArity || argCount > closure->function->arity) {
-              STORE_FRAME();
-              if (closure->function->minArity == closure->function->arity) {
-                  runtimeError(pvm, "Expected %d arguments but got %d.", closure->function->arity, argCount);
-              } else {
-                  runtimeError(pvm, "Expected between %d and %d arguments but got %d.", closure->function->minArity, closure->function->arity, argCount);
-              }
-              return INTERPRET_RUNTIME_ERROR;
-          }
+          STORE_FRAME();
+          if (!prepareCallArgs(closure, argCount, pvm)) return INTERPRET_RUNTIME_ERROR;
+          LOAD_FRAME();
           if (pvm->frameCount == FRAMES_MAX) {
               STORE_FRAME();
               runtimeError(pvm, "Stack overflow.");
               return INTERPRET_RUNTIME_ERROR;
           }
           frame->ip = ip; // Save current IP before frame switch
-          for (int pi = argCount; pi < closure->function->arity; pi++) PUSH(NIL_VAL);
           frame = &pvm->frames[pvm->frameCount++];
           frame->closure = closure;
           frame->ip = closure->function->chunk.code;
@@ -2020,23 +2067,16 @@ static InterpretResult runExImpl(VM* pvm, int targetFrameCount) {
           DISPATCH();
       } else if (IS_BOUND_METHOD(callee)) {
           ObjBoundMethod* bound = AS_BOUND_METHOD(callee);
-          if (argCount < bound->method->function->minArity || argCount > bound->method->function->arity) {
-              STORE_FRAME();
-              if (bound->method->function->minArity == bound->method->function->arity) {
-                  runtimeError(pvm, "Expected %d arguments but got %d.", bound->method->function->arity, argCount);
-              } else {
-                  runtimeError(pvm, "Expected between %d and %d arguments but got %d.", bound->method->function->minArity, bound->method->function->arity, argCount);
-              }
-              return INTERPRET_RUNTIME_ERROR;
-          }
           stackTop[-argCount - 1] = bound->receiver;
+          STORE_FRAME();
+          if (!prepareCallArgs(bound->method, argCount, pvm)) return INTERPRET_RUNTIME_ERROR;
+          LOAD_FRAME();
           if (pvm->frameCount == FRAMES_MAX) {
                STORE_FRAME();
                runtimeError(pvm, "Stack overflow.");
                return INTERPRET_RUNTIME_ERROR;
           }
           frame->ip = ip;
-          for (int pi = argCount; pi < bound->method->function->arity; pi++) PUSH(NIL_VAL);
           frame = &pvm->frames[pvm->frameCount++];
           frame->closure = bound->method;
           frame->ip = bound->method->function->chunk.code;
@@ -2157,10 +2197,67 @@ static InterpretResult runExImpl(VM* pvm, int targetFrameCount) {
       DISPATCH();
   }
 
+  CASE_OP(OP_INVOKE_SPREAD) {
+      ObjString* method = READ_STRING();
+      STORE_FRAME();
+      if (!invokeSpread(pvm, method)) {
+          if (pvm->exceptionUnwoundOuter) {
+              pvm->exceptionUnwoundOuter = false;
+              pvm->unwindResumes++;
+              if (pvm->frameCount == 0) { resetStack(pvm); return INTERPRET_OK; }
+              LOAD_FRAME();
+              DISPATCH();
+          }
+          return INTERPRET_RUNTIME_ERROR;
+      }
+      LOAD_FRAME();
+      DISPATCH();
+  }
+
+  CASE_OP(OP_INVOKE_SPREAD_LONG) {
+      uint32_t idx = (uint32_t)ip[0] | ((uint32_t)ip[1] << 8) | ((uint32_t)ip[2] << 16);
+      ip += 3;
+      ObjString* method = AS_STRING(frame->closure->function->chunk.constants.values[idx]);
+      STORE_FRAME();
+      if (!invokeSpread(pvm, method)) {
+          if (pvm->exceptionUnwoundOuter) {
+              pvm->exceptionUnwoundOuter = false;
+              pvm->unwindResumes++;
+              if (pvm->frameCount == 0) { resetStack(pvm); return INTERPRET_OK; }
+              LOAD_FRAME();
+              DISPATCH();
+          }
+          return INTERPRET_RUNTIME_ERROR;
+      }
+      LOAD_FRAME();
+      DISPATCH();
+  }
+
   CASE_OP(OP_TAIL_CALL_SELF) {
       int argCount = READ_BYTE();
       ObjClosure* closure = frame->closure;
       ObjFunction* fn = closure->function;
+      if (fn->variadicParam >= 0) {
+          // Variadic self-tail-call: overflow collection would
+          // clobber live frame slots, so take an ordinary new
+          // frame (correct results; no O(1)-stack guarantee).
+          STORE_FRAME();
+          if (!prepareCallArgs(closure, argCount, pvm)) return INTERPRET_RUNTIME_ERROR;
+          LOAD_FRAME();
+          if (pvm->frameCount == FRAMES_MAX) {
+              STORE_FRAME();
+              runtimeError(pvm, "Stack overflow.");
+              return INTERPRET_RUNTIME_ERROR;
+          }
+          frame->ip = ip;
+          frame = &pvm->frames[pvm->frameCount++];
+          frame->closure = closure;
+          frame->ip = fn->chunk.code;
+          frame->slots = stackTop - fn->arity - 1;
+          frame->argCount = argCount;
+          ip = frame->ip;
+          DISPATCH();
+      }
       if (argCount < fn->minArity || argCount > fn->arity) {
           STORE_FRAME();
           if (fn->minArity == fn->arity) {

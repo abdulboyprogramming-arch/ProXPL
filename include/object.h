@@ -121,6 +121,7 @@ struct ObjFunction {
   Obj obj;
   int arity;
   int minArity; /* arity minus trailing defaulted params */
+  int variadicParam; /* index of the ...rest parameter, or -1 */
   int upvalueCount;
   Chunk chunk;
   ObjString *name;

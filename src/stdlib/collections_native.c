@@ -637,6 +637,200 @@ static int sliceNormalizeBound(int value, int len, int lo, int hi) {
     if (value > hi) value = hi;
     return value;
 }
+// ---------- $seq_slice_assign(target, start, end, step, value) ----------
+// Backs slice assignment xs[a:b:c] = v (parser-rewritten from the
+// $seq_slice call shape). Bounds/step normalization mirrors
+// native_seq_slice exactly. Lists splice Python-style (step 1 may
+// resize; extended slices must match length exactly). Tensors are
+// fixed-size: elementwise/rowwise assignment with exact length and
+// shape checks, never a resize. Strings are immutable.
+static bool sliceSnapshotValues(ObjList* out, Value src) {
+    if (IS_LIST(src)) {
+        ObjList* s = AS_LIST(src);
+        for (int i = 0; i < s->count; i++) appendToList(out, s->items[i]);
+        return true;
+    }
+    if (IS_TENSOR(src)) {
+        ObjTensor* t = AS_TENSOR(src);
+        if (t->dimCount <= 1) {
+            for (int i = 0; i < t->size; i++) appendToList(out, NUMBER_VAL(t->data[i]));
+            return true;
+        }
+        int subSize = 1;
+        for (int i = 1; i < t->dimCount; i++) subSize *= t->dims[i];
+        for (int i = 0; i < t->dims[0]; i++) {
+            ObjTensor* row = newTensor(t->dimCount - 1, &t->dims[1],
+                                       &t->data[i * subSize]);
+            push(&vm, OBJ_VAL(row));
+            appendToList(out, OBJ_VAL(row));
+            pop(&vm);
+        }
+        return true;
+    }
+    if (IS_STRING(src)) {
+        ObjString* s = AS_STRING(src);
+        for (int i = 0; i < s->length; i++) {
+            ObjString* ch = copyString(&s->chars[i], 1);
+            push(&vm, OBJ_VAL(ch));
+            appendToList(out, OBJ_VAL(ch));
+            pop(&vm);
+        }
+        return true;
+    }
+    return false;
+}
+
+Value native_seq_slice_assign(int argCount, Value* args) {
+    if (argCount < 5) return NIL_VAL; // parser always passes 5
+    Value target = args[0];
+    if (IS_STRING(target)) {
+        runtimeError(&vm, "Strings are immutable; slice assignment is not supported.");
+        return NIL_VAL;
+    }
+    if (!IS_LIST(target) && !IS_TENSOR(target)) {
+        runtimeError(&vm, "Slice assignment target must be a list or tensor.");
+        return NIL_VAL;
+    }
+
+    ObjTensor* tensor = NULL;
+    int len = 0;
+    if (IS_LIST(target)) {
+        len = AS_LIST(target)->count;
+    } else {
+        tensor = AS_TENSOR(target);
+        len = (tensor->dimCount > 0 && tensor->dims != NULL) ? tensor->dims[0] : 0;
+    }
+
+    int step = 1;
+    if (!IS_NULL(args[3])) {
+        if (!sliceBoundToInt(args[3], &step)) {
+            runtimeError(&vm, "Slice step must be an integer.");
+            return NIL_VAL;
+        }
+        if (step == 0) {
+            runtimeError(&vm, "Slice step cannot be zero.");
+            return NIL_VAL;
+        }
+    }
+    int lo = step > 0 ? 0 : -1;
+    int hi = step > 0 ? len : len - 1;
+    int start = step > 0 ? 0 : len - 1;
+    int end = step > 0 ? len : -1;
+    if (!IS_NULL(args[1])) {
+        int v;
+        if (!sliceBoundToInt(args[1], &v)) {
+            runtimeError(&vm, "Slice bounds must be integers.");
+            return NIL_VAL;
+        }
+        start = sliceNormalizeBound(v, len, lo, hi);
+    }
+    if (!IS_NULL(args[2])) {
+        int v;
+        if (!sliceBoundToInt(args[2], &v)) {
+            runtimeError(&vm, "Slice bounds must be integers.");
+            return NIL_VAL;
+        }
+        end = sliceNormalizeBound(v, len, lo, hi);
+    }
+    int count = 0;
+    for (int i = start; step > 0 ? (i < end) : (i > end); i += step) count++;
+
+    // Snapshot the RHS first (it may alias the target).
+    ObjList* elems = newList();
+    push(&vm, OBJ_VAL(elems));
+    if (!sliceSnapshotValues(elems, args[4])) {
+        pop(&vm);
+        runtimeError(&vm, "Slice assignment value must be a list, tensor, or string.");
+        return NIL_VAL;
+    }
+
+    if (IS_LIST(target)) {
+        ObjList* list = AS_LIST(target);
+        if (step == 1) {
+            if (end < start) end = start;
+            int remove = end - start;
+            int newCount = list->count - remove + elems->count;
+            if (newCount > list->capacity) {
+                int oldCap = list->capacity;
+                int newCap = oldCap;
+                while (newCap < newCount) newCap = GROW_CAPACITY(newCap);
+                list->items = GROW_ARRAY(&vm, Value, list->items, oldCap, newCap);
+                list->capacity = newCap;
+            }
+            memmove(&list->items[start + elems->count],
+                    &list->items[end],
+                    (size_t)(list->count - end) * sizeof(Value));
+            if (elems->count > 0) {
+                memcpy(&list->items[start], elems->items,
+                       (size_t)elems->count * sizeof(Value));
+            }
+            list->count = newCount;
+        } else {
+            if (elems->count != count) {
+                pop(&vm);
+                runtimeError(&vm, "Slice assignment length mismatch: cannot assign %d values to extended slice of size %d.", elems->count, count);
+                return NIL_VAL;
+            }
+            int idx = start;
+            for (int k = 0; k < elems->count; k++) {
+                list->items[idx] = elems->items[k];
+                idx += step;
+            }
+        }
+        pop(&vm);
+        return args[4];
+    }
+
+    // Tensor target: fixed size, exact length, pre-validated.
+    if (elems->count != count) {
+        pop(&vm);
+        runtimeError(&vm, "Slice assignment length mismatch: cannot assign %d values to slice of size %d.", elems->count, count);
+        return NIL_VAL;
+    }
+    if (tensor->dimCount <= 1) {
+        for (int k = 0; k < elems->count; k++) {
+            if (!IS_NUMBER(elems->items[k])) {
+                pop(&vm);
+                runtimeError(&vm, "Tensor slice assignment requires numeric values.");
+                return NIL_VAL;
+            }
+        }
+        int idx = start;
+        for (int k = 0; k < elems->count; k++) {
+            tensor->data[idx] = AS_NUMBER(elems->items[k]);
+            idx += step;
+        }
+    } else {
+        int subSize = 1;
+        for (int i = 1; i < tensor->dimCount; i++) subSize *= tensor->dims[i];
+        for (int k = 0; k < elems->count; k++) {
+            Value v = elems->items[k];
+            bool okRow = IS_TENSOR(v);
+            if (okRow) {
+                ObjTensor* row = AS_TENSOR(v);
+                okRow = row->dimCount == tensor->dimCount - 1 && row->size == subSize;
+                for (int i = 0; okRow && i < row->dimCount; i++) {
+                    if (row->dims[i] != tensor->dims[i + 1]) okRow = false;
+                }
+            }
+            if (!okRow) {
+                pop(&vm);
+                runtimeError(&vm, "Tensor slice assignment requires row tensors of matching shape.");
+                return NIL_VAL;
+            }
+        }
+        int idx = start;
+        for (int k = 0; k < elems->count; k++) {
+            ObjTensor* row = AS_TENSOR(elems->items[k]);
+            memcpy(&tensor->data[idx * subSize], row->data,
+                   (size_t)subSize * sizeof(double));
+            idx += step;
+        }
+    }
+    pop(&vm);
+    return args[4];
+}
+
 
 Value native_seq_slice(int argCount, Value* args) {
     if (argCount < 1) return NIL_VAL;

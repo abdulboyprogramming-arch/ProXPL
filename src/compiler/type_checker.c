@@ -604,10 +604,12 @@ static TypeInfo checkExpr(TypeChecker* checker, Expr* expr) {
                  // parameter list, so constructor calls are only
                  // arity-checked when a signature exists.
                  if (callee.paramTypes) {
-                     if (argCount < callee.minParamCount || argCount > callee.paramCount) {
+                     if (argCount < callee.minParamCount ||
+                         (!callee.isVariadic && argCount > callee.paramCount)) {
                          error(checker, expr->line, "Wrong number of arguments in call.");
                      } else if (argTypes) {
-                         for (int i = 0; i < argCount; i++) {
+                         int typeCheckedArgs = argCount < callee.paramCount ? argCount : callee.paramCount;
+                         for (int i = 0; i < typeCheckedArgs; i++) {
                              TypeInfo expected = callee.paramTypes[i];
                              TypeInfo actual = argTypes[i];
                              if (actual.kind == TYPE_UNKNOWN) {
@@ -906,10 +908,13 @@ static void checkStmt(TypeChecker* checker, Stmt* stmt) {
                          if (stmt->as.func_decl.paramDefaults->items[di] != NULL) minParamCount--;
                      }
                  }
+                 bool sigVariadic = stmt->as.func_decl.variadicName != NULL;
+                 if (sigVariadic && minParamCount > 0) minParamCount--;
                  funcType.paramTypes = (TypeInfo*)calloc((size_t)(paramCount > 0 ? paramCount : 1), sizeof(TypeInfo));
                  if (funcType.paramTypes) {
                      funcType.paramCount = paramCount;
                      funcType.minParamCount = minParamCount;
+                     funcType.isVariadic = sigVariadic;
                      StringList* ptypes = stmt->as.func_decl.paramTypes;
                      for (int i = 0; i < paramCount; i++) {
                          if (ptypes && i < ptypes->count &&

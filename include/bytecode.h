@@ -143,6 +143,11 @@ typedef enum {
   OP_INVOKE_LONG,
   // Tail self-call: reuse the current frame (args on stack)
   OP_TAIL_CALL_SELF,
+  // Method call with runtime argument list: [receiver, argsList]
+  // -> result, dispatched exactly like OP_INVOKE. Name constant
+  // only (no arg-count byte: the list carries the count).
+  OP_INVOKE_SPREAD,
+  OP_INVOKE_SPREAD_LONG,
   OP_HALT = 0xFF
 } OpCode;
 

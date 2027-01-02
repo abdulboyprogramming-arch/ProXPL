@@ -35,6 +35,7 @@ struct TypeInfo {
     bool isTainted; 
     struct StmtList* methods;
     int minParamCount; /* paramCount minus trailing defaulted params; appended last so positional initializers stay valid */
+    bool isVariadic; /* function signature takes ...rest */
 };
 
 // --- Node Types ---
@@ -163,7 +164,7 @@ typedef struct { Expr *target; Expr *index; Expr *value; } SetIndexExpr;
 typedef struct { ExprList *elements; } ListExpr;
 typedef struct { DictPairList *pairs; } DictionaryExpr;
 typedef struct { Expr *condition; Expr *true_branch; Expr *false_branch; } TernaryExpr;
-typedef struct { StringList *params; StmtList *body; ExprList *paramDefaults; } LambdaExpr;
+typedef struct { StringList *params; StmtList *body; ExprList *paramDefaults; char *variadicName; } LambdaExpr;
 typedef struct { Expr *expression; } AwaitExpr;
 typedef struct { int dummy; } ThisExpr;
 typedef struct { char *method; } SuperExpr; 
@@ -175,8 +176,8 @@ typedef struct { Expr *receiver; Expr *message; } ActorSendExpr;
 typedef struct { Expr *receiver; Expr *message; } ActorRequestExpr;
 typedef struct { Expr *object; char *name; } SafeGetExpr;
 typedef struct { Expr *target; Expr *index; } SafeIndexExpr;
-typedef struct { Expr *object; char *name; ExprList *arguments; } SafeInvokeExpr;
-typedef struct { Expr *object; char *name; ExprList *arguments; } InvokeExpr;
+typedef struct { Expr *object; char *name; ExprList *arguments; bool spread; } SafeInvokeExpr;
+typedef struct { Expr *object; char *name; ExprList *arguments; bool spread; } InvokeExpr;
 typedef struct { Expr *left; Expr *right; } CoalesceExpr;
 
 struct Expr {
@@ -212,7 +213,7 @@ struct Expr {
 // --- Statement Data Structures ---
 typedef struct { Expr *expression; } ExpressionStmt;
 typedef struct { char *name; Expr *initializer; TypeInfo type; bool is_const; bool isTemporal; int ttl; bool isStatic; } VarDeclStmt;
-typedef struct { char *name; StringList *params; StmtList *body; TypeInfo returnType; bool isAsync; AccessLevel access; bool isStatic; bool isAbstract; Expr *contextCondition; StringList *genericParams; StringList *genericBounds; StringList *paramTypes; ExprList *paramDefaults; } FuncDeclStmt;
+typedef struct { char *name; StringList *params; StmtList *body; TypeInfo returnType; bool isAsync; AccessLevel access; bool isStatic; bool isAbstract; Expr *contextCondition; StringList *genericParams; StringList *genericBounds; StringList *paramTypes; ExprList *paramDefaults; char *variadicName; } FuncDeclStmt;
 typedef struct { char *name; Expr *superclass; StringList *interfaces; StmtList *methods; StringList *genericParams; StringList *genericBounds; } ClassDeclStmt;
 typedef struct { char *name; StmtList *methods; } InterfaceDeclStmt;
 typedef struct { StringList *modules; } UseDeclStmt;

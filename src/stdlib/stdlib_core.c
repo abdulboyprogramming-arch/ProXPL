@@ -506,7 +506,8 @@ static Value native_call_spread(int argCount, Value* args) {
         return NIL_VAL;
     }
     Value fn = args[0];
-    if (!IS_CLOSURE(fn) && !IS_NATIVE(fn) && !IS_FOREIGN(fn)) {
+    if (!IS_CLOSURE(fn) && !IS_NATIVE(fn) && !IS_FOREIGN(fn) &&
+        !IS_CLASS(fn) && !IS_BOUND_METHOD(fn)) {
         runtimeError(&vm, "Spread call target is not callable.");
         return NIL_VAL;
     }
@@ -880,11 +881,13 @@ void registerStdLib(VM* pVM) {
       extern Value native_global_enumerate(int, Value*);
       extern Value native_global_sorted(int, Value*);
       extern Value native_seq_slice(int, Value*);
+      extern Value native_seq_slice_assign(int, Value*);
       defineNative(pVM, "range", native_col_range);
       defineNative(pVM, "zip", native_global_zip);
       defineNative(pVM, "enumerate", native_global_enumerate);
       defineNative(pVM, "sorted", native_global_sorted);
-      defineNative(pVM, "$seq_slice", native_seq_slice); }
+      defineNative(pVM, "$seq_slice", native_seq_slice);
+      defineNative(pVM, "$seq_slice_assign", native_seq_slice_assign); }
     defineNative(pVM, "values", native_values);
     defineNative(pVM, "$dict_get", native_dict_get);
     defineNative(pVM, "$dict_items", native_dict_items);

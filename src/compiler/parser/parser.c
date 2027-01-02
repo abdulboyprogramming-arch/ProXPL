@@ -72,7 +72,7 @@ static Expr *assignment(Parser *p);
 static Expr *actorMessaging(Parser *p);
 static Expr *ternary(Parser *p);
 static Expr *coalesce(Parser *p);
-static StmtList *applyDefaultParams(Parser *p, StringList *names, ExprList *defaults, StmtList *body, int line);
+static StmtList *applyDefaultParams(Parser *p, StringList *names, ExprList *defaults, StmtList *body, int line, const char *variadicName);
 static Expr *buildRangeExpr(Expr *lo, Expr *hi, bool inclusive, int line);
 static Expr *orExpr(Parser *p);
 static Expr *andExpr(Parser *p);
@@ -595,6 +595,29 @@ static TypeKind annotationTypeKind(const char* name) {
     return TYPE_UNKNOWN;
 }
 
+// Variadic parameter (`...name`): when the next tokens are
+// `...` IDENT, consumes them, records the name in *outVariadic
+// (ownership transfers), appends it to the parallel param lists
+// (no annotation, no default), and returns true. The variadic
+// parameter must be the last one. paramTypes may be NULL (lambda
+// parameter lists do not track annotations).
+static bool tryParseVariadicParam(Parser *p, StringList *params,
+                                  StringList *paramTypes,
+                                  ExprList *paramDefaults,
+                                  char **outVariadic) {
+  if (!match(p, 1, TOKEN_DOT_DOT_DOT)) return false;
+  Token nameTok = consume(p, TOKEN_IDENTIFIER, "Expect parameter name after '...'.");
+  char *nm = tokenToString(nameTok);
+  *outVariadic = nm;
+  appendString(params, nm);
+  if (paramTypes) appendString(paramTypes, "");
+  appendExpr(paramDefaults, NULL);
+  if (check(p, TOKEN_COMMA)) {
+    parserError(p, "Variadic parameter must be the last parameter.");
+  }
+  return true;
+}
+
 static Stmt *operatorDecl(Parser *p, AccessLevel access, bool isStatic, bool isAbstract, Expr *contextCondition) {
   Token opToken = peek(p);
   char opName[64] = "operator";
@@ -647,8 +670,10 @@ static Stmt *operatorDecl(Parser *p, AccessLevel access, bool isStatic, bool isA
   StringList *params = createStringList();
   StringList *paramTypes = createStringList();
   ExprList *paramDefaults = createExprList();
+  char *variadicName = NULL;
   if (!check(p, TOKEN_RIGHT_PAREN)) {
     do {
+      if (tryParseVariadicParam(p, params, paramTypes, paramDefaults, &variadicName)) break;
       Token param = consume(p, TOKEN_IDENTIFIER, "Expect parameter name.");
       char *paramName = tokenToString(param);
       appendString(params, paramName);
@@ -703,8 +728,9 @@ static Stmt *operatorDecl(Parser *p, AccessLevel access, bool isStatic, bool isA
   }
 
   {
-    body = applyDefaultParams(p, params, paramDefaults, body, line);
+    body = applyDefaultParams(p, params, paramDefaults, body, line, variadicName);
     Stmt *stmt = createFuncDeclStmt(opName, params, body, false, access, isStatic, isAbstract, contextCondition, NULL, NULL, line, 0);
+    stmt->as.func_decl.variadicName = variadicName;
     stmt->as.func_decl.paramTypes = paramTypes;
     stmt->as.func_decl.paramDefaults = paramDefaults;
     if (opReturnName) {
@@ -754,8 +780,10 @@ static Stmt *funcDecl(Parser *p, const char *kind, bool isAsync, AccessLevel acc
   StringList *params = createStringList();
   StringList *paramTypes = createStringList();
   ExprList *paramDefaults = createExprList();
+  char *variadicName = NULL;
   if (!check(p, TOKEN_RIGHT_PAREN)) {
     do {
+      if (tryParseVariadicParam(p, params, paramTypes, paramDefaults, &variadicName)) break;
       Token param = consume(p, TOKEN_IDENTIFIER, "Expect parameter name.");
       char *paramName = tokenToString(param);
       appendString(params, paramName);
@@ -813,8 +841,9 @@ static Stmt *funcDecl(Parser *p, const char *kind, bool isAsync, AccessLevel acc
       body = block(p);
   }
 
-  body = applyDefaultParams(p, params, paramDefaults, body, nameToken.line);
+  body = applyDefaultParams(p, params, paramDefaults, body, nameToken.line, variadicName);
   Stmt *stmt = createFuncDeclStmt(name, params, body, isAsync, access, isStatic, isAbstract, contextCondition, genericParams, genericBounds, nameToken.line, 0);
+  stmt->as.func_decl.variadicName = variadicName;
   stmt->as.func_decl.paramTypes = paramTypes;
   stmt->as.func_decl.paramDefaults = paramDefaults;
   if (funcReturnName) {
@@ -2069,6 +2098,16 @@ static Expr *buildIncDecExpr(Parser *p, Expr *target, bool increment,
   return NULL;
 }
 
+// Slice assignment support: xs[a:b:c] parses (in call()) as a
+// $seq_slice(xs, a, b, c) call; assignment() recognizes that shape
+// and rewrites `xs[a:b:c] = v` to $seq_slice_assign(xs, a, b, c, v).
+static bool isSeqSliceCall(Expr *e) {
+  return e && e->type == EXPR_CALL && e->as.call.callee &&
+         e->as.call.callee->type == EXPR_VARIABLE &&
+         strcmp(e->as.call.callee->as.variable.name, "$seq_slice") == 0 &&
+         e->as.call.arguments && e->as.call.arguments->count == 4;
+}
+
 static Expr *assignment(Parser *p) {
   Expr *expr = actorMessaging(p);
   if (!expr) return NULL;
@@ -2129,8 +2168,28 @@ static Expr *assignment(Parser *p) {
       expr->as.index.index = NULL;
       freeExpr(expr);
       return setIdxExpr;
+    } else if (isSeqSliceCall(expr)) {
+      // Slice assignment xs[a:b:c] = v (plain '=' only; compound
+      // operators would evaluate the slice parts twice).
+      if (op) {
+        parserError(p, "Compound slice assignment is not supported; use plain '='.");
+        freeExpr(expr);
+        freeExpr(value);
+        return NULL;
+      }
+      ExprList *sliceParts = expr->as.call.arguments;
+      ExprList *assignArgs = createExprList();
+      for (int i = 0; i < 4; i++) appendExpr(assignArgs, sliceParts->items[i]);
+      appendExpr(assignArgs, value);
+      Expr *assignCall = createCallExpr(createVariableExpr("$seq_slice_assign", equals.line, 0), assignArgs, equals.line, 0);
+      // Free the $seq_slice call shell without its moved parts.
+      sliceParts->count = 0;
+      freeExpr(expr->as.call.callee);
+      freeExprList(sliceParts);
+      FREE(&vm, Expr, expr);
+      return assignCall;
     }
-    
+
     parserError(p, "Invalid assignment target.");
     freeExpr(value);
   }
@@ -2597,15 +2656,30 @@ static Expr *call(Parser *p) {
       if (check(p, TOKEN_LEFT_PAREN) && expr->type != EXPR_SUPER) {
         // Method call: OP_INVOKE dispatches without allocating a
         // bound method (instances, classes, modules, builtins).
+        // Spread arguments lower to OP_INVOKE_SPREAD with a built
+        // argument list (arguments[0]), keeping builtin-receiver
+        // dispatch intact.
         advance(p);
-        ExprList *arguments = createExprList();
+        SpreadList arguments;
+        spreadListInit(&arguments);
         if (!check(p, TOKEN_RIGHT_PAREN)) {
           do {
-            appendExpr(arguments, expression(p));
+            bool argSpread = match(p, 1, TOKEN_DOT_DOT_DOT);
+            spreadListPush(&arguments, expression(p), argSpread);
           } while (match(p, 1, TOKEN_COMMA));
         }
         consume(p, TOKEN_RIGHT_PAREN, "Expect ')'.");
-        expr = createInvokeExpr(expr, nameStr, arguments, name.line, 0);
+        if (spreadListAnySpread(&arguments)) {
+          ExprList *argListHolder = createExprList();
+          appendExpr(argListHolder, buildSpreadListExpr(&arguments, name.line));
+          expr = createInvokeExpr(expr, nameStr, argListHolder, name.line, 0);
+          expr->as.invoke.spread = true;
+        } else {
+          ExprList *plainArgs = createExprList();
+          for (int i = 0; i < arguments.count; i++) appendExpr(plainArgs, arguments.items[i]);
+          expr = createInvokeExpr(expr, nameStr, plainArgs, name.line, 0);
+        }
+        spreadListFree(&arguments);
       } else {
         expr = createGetExpr(expr, nameStr, name.line, 0);
       }
@@ -2686,14 +2760,26 @@ static Expr *call(Parser *p) {
         Token name = advance(p);
         char *nameStr = tokenToString(name);
         if (match(p, 1, TOKEN_LEFT_PAREN)) {
-          ExprList *arguments = createExprList();
+          SpreadList arguments;
+          spreadListInit(&arguments);
           if (!check(p, TOKEN_RIGHT_PAREN)) {
             do {
-              appendExpr(arguments, expression(p));
+              bool argSpread = match(p, 1, TOKEN_DOT_DOT_DOT);
+              spreadListPush(&arguments, expression(p), argSpread);
             } while (match(p, 1, TOKEN_COMMA));
           }
           consume(p, TOKEN_RIGHT_PAREN, "Expect ')' after ?. arguments.");
-          expr = createSafeInvokeExpr(expr, nameStr, arguments, line, 0);
+          if (spreadListAnySpread(&arguments)) {
+            ExprList *argListHolder = createExprList();
+            appendExpr(argListHolder, buildSpreadListExpr(&arguments, line));
+            expr = createSafeInvokeExpr(expr, nameStr, argListHolder, line, 0);
+            expr->as.safe_invoke.spread = true;
+          } else {
+            ExprList *plainArgs = createExprList();
+            for (int i = 0; i < arguments.count; i++) appendExpr(plainArgs, arguments.items[i]);
+            expr = createSafeInvokeExpr(expr, nameStr, plainArgs, line, 0);
+          }
+          spreadListFree(&arguments);
         } else {
           expr = createSafeGetExpr(expr, nameStr, line, 0);
         }
@@ -2899,7 +2985,7 @@ static Expr *buildRangeExpr(Expr *lo, Expr *hi, bool inclusive, int line) {
 // (OP_GET_ARG_COUNT reads CallFrame.argCount.) A required
 // parameter after a defaulted one is a parse error, matching
 // Python: positional omission could never supply it.
-static StmtList *applyDefaultParams(Parser *p, StringList *names, ExprList *defaults, StmtList *body, int line) {
+static StmtList *applyDefaultParams(Parser *p, StringList *names, ExprList *defaults, StmtList *body, int line, const char *variadicName) {
   if (!defaults) return body;
   bool seenDefault = false;
   bool anyDefault = false;
@@ -2907,7 +2993,9 @@ static StmtList *applyDefaultParams(Parser *p, StringList *names, ExprList *defa
     if (defaults->items[i] != NULL) {
       seenDefault = true;
       anyDefault = true;
-    } else if (seenDefault && names && i < names->count) {
+    } else if (seenDefault && names && i < names->count &&
+               !(variadicName && i == names->count - 1 &&
+                 strcmp(names->items[i], variadicName) == 0)) {
       char msg[256];
       snprintf(msg, sizeof(msg), "Required parameter '%s' cannot follow a parameter with a default value.", names->items[i]);
       parserError(p, msg);
@@ -3248,17 +3336,30 @@ static Expr *primary(Parser *p) {
       // Parse primary for class
       Expr *clazz = primary(p); // Recursive primary? `new Foo` -> variable `Foo`
       
-      ExprList *args = createExprList();
+      SpreadList args;
+      spreadListInit(&args);
       if (match(p, 1, TOKEN_LEFT_PAREN)) {
            if (!check(p, TOKEN_RIGHT_PAREN)) {
              do {
-               appendExpr(args, expression(p));
+               bool argSpread = match(p, 1, TOKEN_DOT_DOT_DOT);
+                 spreadListPush(&args, expression(p), argSpread);
              } while (match(p, 1, TOKEN_COMMA));
            }
            consume(p, TOKEN_RIGHT_PAREN, "Expect ')' after arguments.");
       }
       
-      return createNewExpr(clazz, args, keyword.line, 0);
+      if (spreadListAnySpread(&args)) {
+        // new Cls(...xs) == $call_spread(Cls, [...xs]): EXPR_NEW
+        // compiles to a plain call on the class anyway.
+        Expr *argList = buildSpreadListExpr(&args, keyword.line);
+        Expr *spreadNew = buildInternalCall2("$call_spread", keyword.line, clazz, argList);
+        spreadListFree(&args);
+        return spreadNew;
+      }
+      ExprList *plainArgs = createExprList();
+      for (int i = 0; i < args.count; i++) appendExpr(plainArgs, args.items[i]);
+      spreadListFree(&args);
+      return createNewExpr(clazz, plainArgs, keyword.line, 0);
   }
 
   if (match(p, 1, TOKEN_IDENTIFIER) || isUiSoftIdent(p, peek(p).type)) {
@@ -3421,8 +3522,10 @@ static Expr *primary(Parser *p) {
     consume(p, TOKEN_LEFT_PAREN, "Expect '(' after 'func'.");
     StringList *parameters = createStringList();
     ExprList *paramDefaults = createExprList();
+    char *variadicName = NULL;
     if (!check(p, TOKEN_RIGHT_PAREN)) {
       do {
+        if (tryParseVariadicParam(p, parameters, NULL, paramDefaults, &variadicName)) break;
         Token paramTok = consume(p, TOKEN_IDENTIFIER, "Expect parameter name.");
         char *paramName = tokenToString(paramTok);
         appendString(parameters, paramName);
@@ -3443,8 +3546,9 @@ static Expr *primary(Parser *p) {
     }
     consume(p, TOKEN_LEFT_BRACE, "Expect '{' before function body.");
     StmtList *body = block(p);
-    body = applyDefaultParams(p, parameters, paramDefaults, body, line);
+    body = applyDefaultParams(p, parameters, paramDefaults, body, line, variadicName);
     Expr *lambdaExpr = createLambdaExpr(parameters, body, line, 0);
+    lambdaExpr->as.lambda.variadicName = variadicName;
     lambdaExpr->as.lambda.paramDefaults = paramDefaults;
     return lambdaExpr;
   }

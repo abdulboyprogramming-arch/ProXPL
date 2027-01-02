@@ -455,6 +455,22 @@ static int decodeInstruction(Verifier* v, int ip) {
             v->netDelta[ip] = -argc;
             return 5;
         }
+        case OP_INVOKE_SPREAD: {
+            NEED(2);
+            if (!CONST_BYTE(1, true)) return -1;
+            v->minRequired[ip] = 2; /* receiver + argument list */
+            v->netDelta[ip] = -1;
+            return 2;
+        }
+        case OP_INVOKE_SPREAD_LONG: {
+            NEED(4);
+            uint32_t idx = (uint32_t)code[ip + 1] | ((uint32_t)code[ip + 2] << 8) |
+                           ((uint32_t)code[ip + 3] << 16);
+            if (!checkConstant(v, ip, idx, true)) return -1;
+            v->minRequired[ip] = 2;
+            v->netDelta[ip] = -1;
+            return 4;
+        }
         case OP_SUPER_INVOKE: {
             NEED(3);
             if (!CONST_BYTE(1, true)) return -1;

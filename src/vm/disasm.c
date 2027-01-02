@@ -303,6 +303,24 @@ void disasm_chunk(const Chunk *chunk) {
                 offset++;
                 break;
             }
+            case OP_INVOKE_SPREAD: {
+                if (offset + 1 >= (size_t)chunk->count) {
+                    printf("%-16s <truncated>\n", "OP_INVOKE_SPREAD");
+                    offset = (size_t)chunk->count;
+                    break;
+                }
+                offset = constant_instruction("OP_INVOKE_SPREAD", chunk, offset);
+                break;
+            }
+            case OP_INVOKE_SPREAD_LONG: {
+                if (offset + 3 >= (size_t)chunk->count) {
+                    printf("%-16s <truncated>\n", "OP_INVOKE_SPREAD_LONG");
+                    offset = (size_t)chunk->count;
+                    break;
+                }
+                offset = constant_long_instruction("OP_INVOKE_SPREAD_LONG", chunk, offset);
+                break;
+            }
             case OP_CLOSURE: {
                 if (offset + 1 >= (size_t)chunk->count) {
                     printf("OP_CLOSURE <truncated>\n");
