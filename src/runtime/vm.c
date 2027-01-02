@@ -3379,6 +3379,42 @@ InterpretResult interpret(VM* pvm, const char* source) {
   return result;
 }
 
+
+// Synchronously calls fn(args) from within a native function and
+// stores the return value in *out. callValue() alone only pushes
+// a frame for the run loop to execute later, so this drives the
+// loop (runEx) until the frame count returns to its entry value
+// -- the same pattern module loading uses. Returns false when
+// the call failed: arity mismatch, an uncaught error inside the
+// callee (already reported), or the callee's exception unwinding
+// past this frame into an outer handler (a try/catch around the
+// native call -- known limitation of nested runEx driving; the
+// handler runs, then the script aborts via hadRuntimeError).
+// Native functions bypass the loop and are called directly.
+bool vmCallSync(VM* pvm, Value fn, int argCount, Value* args, Value* out) {
+    if (IS_NATIVE(fn)) {
+        *out = AS_NATIVE(fn)(argCount, args);
+        return true;
+    }
+    int floor = pvm->frameCount;
+    Value* base = pvm->stackTop;
+    push(pvm, fn);
+    for (int i = 0; i < argCount; i++) push(pvm, args[i]);
+    if (!callValue(fn, argCount, pvm)) {
+        pvm->stackTop = base;
+        return false;
+    }
+    InterpretResult res = runEx(pvm, floor);
+    if (res != INTERPRET_OK || pvm->frameCount != floor) {
+        pvm->stackTop = base;
+        pvm->hadRuntimeError = true;
+        return false;
+    }
+    *out = *pvm->stackTop; // OP_RETURN leaves the result at stackTop
+    pvm->stackTop = base;
+    return true;
+}
+
 void defineNative(VM* pvm, const char* name, NativeFn function) {
   push(pvm, OBJ_VAL(copyString(name, (int)strlen(name))));
   push(pvm, OBJ_VAL(newNative(function)));

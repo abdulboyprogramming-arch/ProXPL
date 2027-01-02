@@ -1,0 +1,88 @@
+// Regression tests for ProXPL-closure callbacks in the native
+// std.native.collections module. map/filter/any/all/reduce now
+// invoke closures synchronously (via vmCallSync) instead of
+// silently skipping them, and accept tensors/strings as well
+// as lists. Native-function callbacks keep working.
+
+use std.native.collections;
+
+func assertEq(actual, expected, message) {
+    if (actual == expected) {
+        print("PASS: " + message);
+    } else {
+        print("FAIL: " + message + " (got " + to_string(actual) + ", want " + to_string(expected) + ")");
+        exit(1);
+    }
+}
+
+func assertListEq(actual, expected, message) {
+    if (to_string(actual) == to_string(expected)) {
+        print("PASS: " + message);
+    } else {
+        print("FAIL: " + message + " (got " + to_string(actual) + ", want " + to_string(expected) + ")");
+        exit(1);
+    }
+}
+
+func dbl(x) { return x * 2; }
+func big(x) { return x > 1; }
+func add(a, b) { return a + b; }
+
+let xs = [];
+push(xs, 1);
+push(xs, 2);
+push(xs, 3);
+
+// Closures on lists
+assertListEq(collections.map(xs, dbl), [2, 4, 6], "native map with closure");
+assertListEq(collections.filter(xs, big), [2, 3], "native filter with closure");
+assertEq(collections.any(xs, big), true, "native any with closure");
+assertEq(collections.all(xs, big), false, "native all with closure");
+assertEq(collections.reduce(xs, add, 0), 6, "native reduce with closure");
+assertListEq(xs, [1, 2, 3], "map does not mutate its input");
+
+// Closures on tensor literals
+assertListEq(collections.map([1, 2, 3], dbl), [2, 4, 6], "native map closure on tensor");
+assertEq(collections.reduce([1, 2, 3], add, 100), 106, "native reduce closure on tensor");
+assertEq(collections.any([0, 5], big), true, "native any closure on tensor");
+
+// Native-function callbacks still work
+assertListEq(collections.map(xs, len), [0, 0, 0], "native map with native fn");
+
+// Closures capture upvalues
+let multiplier = 10;
+func mul(x) { return x * multiplier; }
+assertListEq(collections.map(xs, mul), [10, 20, 30], "native map closure captures variable");
+
+// String input iterates characters
+assertListEq(collections.map("ab", upper), ["A", "B"], "native map over string");
+
+// Nested synchronous callbacks (map inside map)
+func wrap(x) { return collections.map([x], dbl); }
+assertListEq(collections.map(xs, wrap), [[2], [4], [6]], "nested native map callbacks");
+
+// Errors caught INSIDE the callback are fine (callback recovers)
+func recovering(x) {
+    try {
+        if (x == 2) { return missing_var; }
+    } catch (e) {
+        return -1;
+    }
+    return x * 100;
+}
+assertListEq(collections.filter(xs, big), [2, 3], "filter still sane before resilient");
+assertListEq(collections.map(xs, recovering), [100, -1, 300], "callback-internal catch recovers");
+
+// Longer runs stay balanced (no stack leak across callbacks)
+let big20 = range(2000);
+let doubled = collections.map(big20, dbl);
+assertEq(len(doubled), 2000, "map 2000 elements length");
+assertEq(sum(doubled), 3998000, "map 2000 elements sum");
+
+// Legacy fallbacks for non-callable fn arguments (documented leniency)
+assertListEq(collections.map(xs, 5), [1, 2, 3], "map non-callable is identity");
+assertEq(collections.any(xs, 5), false, "any non-callable is false");
+assertEq(collections.all(xs, 5), true, "all non-callable is true");
+assertEq(collections.reduce(xs, 5, 7), 7, "reduce non-callable keeps accumulator");
+
+print("All native collections callback tests passed.");

@@ -39,27 +39,48 @@ static void list_append(ObjList* list, Value val) {
 }
 
 // ---------- map(list, fn) ----------
+
+// Generic sequence accessors (defined with the global zip /
+// enumerate / sorted section below; declared here so the
+// callback-based natives above can share them).
+static int seqLen(Value coll);
+static bool seqElement(Value coll, int i, Value* out);
+
+// Calls fn(args) whether fn is a native function or a ProXPL
+// closure. (Earlier versions only invoked natives and silently
+// skipped closures, so map/filter/any/all/reduce returned
+// identity/passthrough results for user functions.) Returns 1 on
+// success (*out set), 0 when fn is not callable at all (callers
+// keep their legacy fallback), -1 when the call itself failed
+// (the error has been raised; the caller bails out). Stack
+// height is restored on every path.
+static int callProxFn(Value fn, int argCount, Value* args, Value* out) {
+    if (IS_NATIVE(fn)) {
+        *out = AS_NATIVE(fn)(argCount, args);
+        return 1;
+    }
+    if (!IS_CLOSURE(fn)) return 0;
+    // Drive the VM synchronously until the closure frame returns
+    // (callValue alone only pushes a frame for the run loop).
+    return vmCallSync(&vm, fn, argCount, args, out) ? 1 : -1;
+}
+
 static Value native_col_map(int argCount, Value* args) {
-    if (argCount < 2 || !IS_LIST(args[0])) return NIL_VAL;
-    ObjList* src = AS_LIST(args[0]);
+    if (argCount < 2) return NIL_VAL;
+    int n = seqLen(args[0]);
+    if (n < 0) return NIL_VAL;
     Value fn = args[1];
 
     ObjList* result = newList();
     push(&vm, OBJ_VAL(result));
 
-    for (int i = 0; i < src->count; i++) {
-        Value item = src->items[i];
-        Value mapped;
-
-        if (IS_NATIVE(fn)) {
-            mapped = AS_NATIVE(fn)(1, &item);
-        } else {
-            mapped = item;
-        }
-
-        push(&vm, mapped);
+    for (int i = 0; i < n; i++) {
+        Value item = NIL_VAL;
+        seqElement(args[0], i, &item);
+        Value mapped = item;
+        int cr = callProxFn(fn, 1, &item, &mapped);
+        if (cr < 0) { pop(&vm); return NIL_VAL; }
         list_append(result, mapped);
-        pop(&vm);
     }
 
     return pop(&vm);
@@ -67,24 +88,21 @@ static Value native_col_map(int argCount, Value* args) {
 
 // ---------- filter(list, fn) ----------
 static Value native_col_filter(int argCount, Value* args) {
-    if (argCount < 2 || !IS_LIST(args[0])) return NIL_VAL;
-    ObjList* src = AS_LIST(args[0]);
+    if (argCount < 2) return NIL_VAL;
+    int n = seqLen(args[0]);
+    if (n < 0) return NIL_VAL;
     Value fn = args[1];
 
     ObjList* result = newList();
     push(&vm, OBJ_VAL(result));
 
-    for (int i = 0; i < src->count; i++) {
-        Value item = src->items[i];
-        bool keep = false;
-
-        if (IS_NATIVE(fn)) {
-            Value r = AS_NATIVE(fn)(1, &item);
-            keep = IS_BOOL(r) ? AS_BOOL(r) : !IS_NIL(r);
-        } else {
-            keep = true; // passthrough (ProXPL closure called at higher level)
-        }
-
+    for (int i = 0; i < n; i++) {
+        Value item = NIL_VAL;
+        seqElement(args[0], i, &item);
+        Value r;
+        int cr = callProxFn(fn, 1, &item, &r);
+        if (cr < 0) { pop(&vm); return NIL_VAL; }
+        bool keep = (cr == 0) ? true : !isFalsey(r);
         if (keep) list_append(result, item);
     }
 
@@ -93,18 +111,23 @@ static Value native_col_filter(int argCount, Value* args) {
 
 // ---------- reduce(list, fn, initial) ----------
 static Value native_col_reduce(int argCount, Value* args) {
-    if (argCount < 3 || !IS_LIST(args[0])) return NIL_VAL;
-    ObjList* src = AS_LIST(args[0]);
+    if (argCount < 3) return NIL_VAL;
+    int n = seqLen(args[0]);
+    if (n < 0) return NIL_VAL;
     Value fn  = args[1];
     Value acc = args[2];
 
-    push(&vm, acc);
-    for (int i = 0; i < src->count; i++) {
-        if (IS_NATIVE(fn)) {
-            Value pair[2] = { acc, src->items[i] };
-            acc = AS_NATIVE(fn)(2, pair);
-            pop(&vm);
-            push(&vm, acc);
+    push(&vm, acc); // root the accumulator across callbacks
+    for (int i = 0; i < n; i++) {
+        Value item = NIL_VAL;
+        seqElement(args[0], i, &item);
+        Value pair[2] = { acc, item };
+        Value next;
+        int cr = callProxFn(fn, 2, pair, &next);
+        if (cr < 0) { pop(&vm); return NIL_VAL; }
+        if (cr == 1) {
+            acc = next;
+            vm.stackTop[-1] = acc;
         }
     }
 
@@ -246,28 +269,34 @@ static Value native_col_sum(int argCount, Value* args) {
 
 // ---------- any(list, fn) ----------
 static Value native_col_any(int argCount, Value* args) {
-    if (argCount < 2 || !IS_LIST(args[0])) return BOOL_VAL(false);
-    ObjList* list = AS_LIST(args[0]);
+    if (argCount < 2) return BOOL_VAL(false);
+    int n = seqLen(args[0]);
+    if (n < 0) return BOOL_VAL(false);
     Value fn = args[1];
-    for (int i = 0; i < list->count; i++) {
-        if (IS_NATIVE(fn)) {
-            Value r = AS_NATIVE(fn)(1, &list->items[i]);
-            if (IS_BOOL(r) && AS_BOOL(r)) return BOOL_VAL(true);
-        }
+    for (int i = 0; i < n; i++) {
+        Value item = NIL_VAL;
+        seqElement(args[0], i, &item);
+        Value r;
+        int cr = callProxFn(fn, 1, &item, &r);
+        if (cr < 0) return BOOL_VAL(false);
+        if (cr == 1 && !isFalsey(r)) return BOOL_VAL(true);
     }
     return BOOL_VAL(false);
 }
 
 // ---------- all(list, fn) ----------
 static Value native_col_all(int argCount, Value* args) {
-    if (argCount < 2 || !IS_LIST(args[0])) return BOOL_VAL(false);
-    ObjList* list = AS_LIST(args[0]);
+    if (argCount < 2) return BOOL_VAL(false);
+    int n = seqLen(args[0]);
+    if (n < 0) return BOOL_VAL(false);
     Value fn = args[1];
-    for (int i = 0; i < list->count; i++) {
-        if (IS_NATIVE(fn)) {
-            Value r = AS_NATIVE(fn)(1, &list->items[i]);
-            if (!IS_BOOL(r) || !AS_BOOL(r)) return BOOL_VAL(false);
-        }
+    for (int i = 0; i < n; i++) {
+        Value item = NIL_VAL;
+        seqElement(args[0], i, &item);
+        Value r;
+        int cr = callProxFn(fn, 1, &item, &r);
+        if (cr < 0) return BOOL_VAL(false);
+        if (cr == 1 && isFalsey(r)) return BOOL_VAL(false);
     }
     return BOOL_VAL(true);
 }
