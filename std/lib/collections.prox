@@ -314,4 +314,30 @@ class Collections {
         }
         return result;
     }
+
+    // True if any element is truthy, or satisfies the optional
+    // predicate. Method form: [1, 2].any(), xs.any(pred)
+    static func any(list, predicate = null) {
+        for (let i = 0; i < len(list); i = i + 1) {
+            if (predicate == null) {
+                if (list[i]) return true;
+            } else if (predicate(list[i])) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    // True if every element is truthy (vacuously true when empty),
+    // or satisfies the optional predicate
+    static func all(list, predicate = null) {
+        for (let i = 0; i < len(list); i = i + 1) {
+            if (predicate == null) {
+                if (!list[i]) return false;
+            } else if (!predicate(list[i])) {
+                return false;
+            }
+        }
+        return true;
+    }
 }

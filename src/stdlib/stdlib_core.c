@@ -632,6 +632,19 @@ void registerStdLib(VM* pVM) {
     defineNative(pVM, "loadConfig", nativeLoadConfig);
 
     register_math_globals(pVM);
+    { extern Value native_global_min(int, Value*);
+      extern Value native_global_max(int, Value*);
+      extern Value native_global_sum(int, Value*);
+      extern Value native_global_any(int, Value*);
+      extern Value native_global_all(int, Value*);
+      // Polymorphic min/max must register after the Math globals
+      // (defineNative overwrites): collection form for a single
+      // sequence argument, numeric-variadic otherwise.
+      defineNative(pVM, "min", native_global_min);
+      defineNative(pVM, "max", native_global_max);
+      defineNative(pVM, "sum", native_global_sum);
+      defineNative(pVM, "any", native_global_any);
+      defineNative(pVM, "all", native_global_all); }
     register_string_globals(pVM);
     register_io_globals(pVM);
     register_system_natives(pVM);

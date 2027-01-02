@@ -1,0 +1,85 @@
+// Regression tests for the aggregate globals and related dispatch:
+//   sum(xs)            numeric elements only (others skipped); 0 empty
+//   min/max(xs)        collection extremum for a single sequence arg
+//   min/max(a, b, ...) historic numeric-variadic form preserved
+//   any(xs)/all(xs)    language truthiness (only null/false falsey)
+//   xs.any(pred)       Collections method with optional predicate
+//   sep.join(xs)       StringUtils.join in method position
+
+use std.lib.collections;
+use std.lib.str;
+
+func assertEq(actual, expected, message) {
+    if (actual == expected) {
+        print("PASS: " + message);
+    } else {
+        print("FAIL: " + message + " (got " + to_string(actual) + ", want " + to_string(expected) + ")");
+        exit(1);
+    }
+}
+
+func big(x) { return x > 2; }
+
+// ---- sum ----
+assertEq(sum([1, 2, 3]), 6, "sum of tensor literal");
+assertEq(sum([1.5, 2.5]), 4, "sum of float tensor");
+assertEq(sum([]), 0, "sum of empty is 0");
+let mixed = [];
+push(mixed, 1);
+push(mixed, "x");
+push(mixed, 2);
+push(mixed, null);
+assertEq(sum(mixed), 3, "sum skips non-numeric elements");
+assertEq(sum("ab"), 0, "sum of string characters is 0 (none numeric)");
+
+// ---- min/max: historic numeric-variadic form preserved ----
+assertEq(max(1, 5, 3), 5, "max numeric variadic");
+assertEq(min(4, 2, 9), 2, "min numeric variadic");
+assertEq(max(7), 7, "max of single number");
+assertEq(max(), null, "max of nothing is null");
+assertEq(max(1, "x", 3), 3, "max ignores non-numeric args");
+
+// ---- min/max: collection form ----
+assertEq(min([3, 1, 2]), 1, "min of tensor");
+assertEq(max([3, 1, 2]), 3, "max of tensor");
+assertEq(min([]), null, "min of empty is null");
+assertEq(max("cab"), "c", "max of string characters");
+assertEq(min("cab"), "a", "min of string characters");
+let words = [];
+push(words, "pear");
+push(words, "apple");
+push(words, "fig");
+assertEq(min(words), "apple", "min of string list");
+assertEq(max(words), "pear", "max of string list");
+
+// ---- any/all globals (truthiness: only null/false are falsey) ----
+let falsy = [];
+push(falsy, null);
+push(falsy, false);
+assertEq(any(falsy), false, "any of [null, false] is false");
+assertEq(all(falsy), false, "all of [null, false] is false");
+assertEq(any([]), false, "any of empty is false");
+assertEq(all([]), true, "all of empty is true");
+assertEq(all([0]), true, "0 is truthy (all)");
+assertEq(any([0]), true, "0 is truthy (any)");
+assertEq(any("ab"), true, "any of string characters");
+assertEq(all(""), true, "all of empty string is true");
+
+// ---- Collections.any/all methods and class calls ----
+assertEq([1, 2, 3, 4].any(big), true, "method any with predicate");
+assertEq([1, 2].all(big), false, "method all with predicate");
+assertEq([5, 6].all(big), true, "method all predicate passing");
+assertEq(Collections.any([1, 2], big), false, "class any with predicate");
+assertEq(Collections.all([5, 6], big), true, "class all with predicate");
+assertEq(mixed.any(), true, "method any truthiness");
+assertEq(falsy.all(), false, "method all truthiness");
+
+// ---- StringUtils.join in method position ----
+assertEq(",".join(["a", "b", "c"]), "a,b,c", "method join strings");
+assertEq("-".join([1, 2, 3]), "1-2-3", "method join tensor numbers");
+assertEq("".join([]), "", "join of empty list");
+assertEq(",".join(["only"]), "only", "join of singleton");
+assertEq(StringUtils.join(",", ["x", "y"]), "x,y", "class join");
+assertEq(len(",".join(range(10000))), 48889, "join of 10000 numbers (length)");
+
+print("All aggregate global tests passed.");

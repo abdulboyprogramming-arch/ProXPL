@@ -237,14 +237,19 @@ class StringUtils {
         return 0;
     }
     
-    static func join(list, separator) {
+    // Join elements with a separator: ",".join(["a", "b"]) == "a,b".
+    // Receiver-first method dispatch inserts the separator as the
+    // first argument, hence (separator, list) parameter order.
+    // Appends go through StringBuilder, keeping the join O(n)
+    // instead of repeatedly copying the accumulated string.
+    static func join(separator, list) {
         let sep = to_string(separator);
-        let result = "";
+        let sb = new StringBuilder();
         for (let i = 0; i < len(list); i = i + 1) {
-            if (i > 0) result = result + sep;
-            result = result + to_string(list[i]);
+            if (i > 0) sb.append(sep);
+            sb.append(list[i]);
         }
-        return result;
+        return sb.toString();
     }
     
     static func lines(s) {

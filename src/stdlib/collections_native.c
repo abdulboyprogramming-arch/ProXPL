@@ -491,6 +491,97 @@ Value native_global_sorted(int argCount, Value* args) {
     return pop(&vm);
 }
 
+
+// ---- Global aggregate builtins (sum / min / max / any / all) ----
+// sum mirrors std.native.collections.sum (numeric elements only,
+// 0 for empty or non-sequence input). any/all follow language
+// truthiness (only null and false are falsey); predicate forms are
+// available as Collections.any/all methods. min/max are polymorphic:
+// a single list/tensor/string argument yields the collection
+// extremum under the total order used by sorted(); any other call
+// shape keeps the historic Math variadic-numeric behavior.
+
+Value native_global_sum(int argCount, Value* args) {
+    if (argCount < 1) return NUMBER_VAL(0);
+    int n = seqLen(args[0]);
+    if (n < 0) return NUMBER_VAL(0);
+    double total = 0;
+    for (int i = 0; i < n; i++) {
+        Value v;
+        seqElement(args[0], i, &v);
+        if (IS_NUMBER(v)) total += AS_NUMBER(v);
+    }
+    return NUMBER_VAL(total);
+}
+
+static Value seqExtremum(Value coll, bool wantMax) {
+    int n = seqLen(coll);
+    if (n <= 0) return NIL_VAL;
+    Value best;
+    seqElement(coll, 0, &best);
+    for (int i = 1; i < n; i++) {
+        Value v;
+        seqElement(coll, i, &v);
+        int c = compareProxValues(&v, &best);
+        if (wantMax ? c > 0 : c < 0) best = v;
+    }
+    return best;
+}
+
+static Value numericExtremum(int argCount, Value* args, bool wantMax) {
+    if (argCount == 0) return NIL_VAL;
+    bool hasNum = false;
+    double best = 0;
+    for (int i = 0; i < argCount; i++) {
+        if (IS_NUMBER(args[i])) {
+            double val = AS_NUMBER(args[i]);
+            if (!hasNum || (wantMax ? val > best : val < best)) {
+                best = val;
+                hasNum = true;
+            }
+        }
+    }
+    return hasNum ? NUMBER_VAL(best) : NIL_VAL;
+}
+
+Value native_global_min(int argCount, Value* args) {
+    if (argCount == 1 && seqLen(args[0]) >= 0) {
+        return seqExtremum(args[0], false);
+    }
+    return numericExtremum(argCount, args, false);
+}
+
+Value native_global_max(int argCount, Value* args) {
+    if (argCount == 1 && seqLen(args[0]) >= 0) {
+        return seqExtremum(args[0], true);
+    }
+    return numericExtremum(argCount, args, true);
+}
+
+Value native_global_any(int argCount, Value* args) {
+    if (argCount < 1) return BOOL_VAL(false);
+    int n = seqLen(args[0]);
+    if (n < 0) return BOOL_VAL(false);
+    for (int i = 0; i < n; i++) {
+        Value v;
+        seqElement(args[0], i, &v);
+        if (!isFalsey(v)) return BOOL_VAL(true);
+    }
+    return BOOL_VAL(false);
+}
+
+Value native_global_all(int argCount, Value* args) {
+    if (argCount < 1) return BOOL_VAL(true);
+    int n = seqLen(args[0]);
+    if (n < 0) return BOOL_VAL(true);
+    for (int i = 0; i < n; i++) {
+        Value v;
+        seqElement(args[0], i, &v);
+        if (isFalsey(v)) return BOOL_VAL(false);
+    }
+    return BOOL_VAL(true);
+}
+
 ObjModule* create_std_collections_module() {
     ObjString* name = copyString("std.native.collections", 22);
     push(&vm, OBJ_VAL(name));
