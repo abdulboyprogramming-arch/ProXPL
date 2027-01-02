@@ -118,7 +118,9 @@ bool tableDelete(Table *table, ObjString *key) {
   Entry *entry = findEntry(table->entries, table->ctrl, table->capacity, key);
   if (entry->key == NULL) return false;
 
-  // Place a tombstone in the entry.
+  // Place a tombstone in the entry. count is intentionally not
+  // decremented: it tracks live + tombstone slots for growth
+  // (Lox-style); len(dict) counts live entries separately.
   entry->key = NULL;
   entry->value = BOOL_VAL(true); // Tombstone
   table->ctrl[entry - table->entries] = CTRL_TOMBSTONE;

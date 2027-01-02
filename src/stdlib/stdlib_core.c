@@ -257,7 +257,16 @@ static Value native_len(int argCount, Value* args) {
     if (IS_LIST(args[0])) {
          return NUMBER_VAL((double)AS_LIST(args[0])->count);
     }
-    if (IS_DICTIONARY(args[0])) return NUMBER_VAL((double)AS_DICTIONARY(args[0])->items.count);
+    if (IS_DICTIONARY(args[0])) {
+        // items.count tracks live + tombstone slots for table
+        // growth; the user-visible length counts live entries.
+        ObjDictionary* dict = AS_DICTIONARY(args[0]);
+        int live = 0;
+        for (int i = 0; i < dict->items.capacity; i++) {
+            if (dict->items.entries[i].key != NULL) live++;
+        }
+        return NUMBER_VAL((double)live);
+    }
     if (IS_CHANNEL(args[0])) return NUMBER_VAL((double)AS_CHANNEL(args[0])->count);
     if (IS_TENSOR(args[0])) {
         ObjTensor* t = AS_TENSOR(args[0]);
@@ -287,6 +296,69 @@ static Value native_dict_get(int argCount, Value* args) {
     ObjDictionary* dict = AS_DICTIONARY(args[0]);
     Value value;
     return tableGet(&dict->items, AS_STRING(args[1]), &value) ? value : fallback;
+}
+
+static Value native_dict_items(int argCount, Value* args) {
+    if (argCount < 1 || !IS_DICTIONARY(args[0])) return NIL_VAL;
+    ObjDictionary* dict = AS_DICTIONARY(args[0]);
+    ObjList* result = newList();
+    push(&vm, OBJ_VAL(result));
+    for (int i = 0; i < dict->items.capacity; i++) {
+        Entry* entry = &dict->items.entries[i];
+        if (entry->key == NULL) continue;
+        ObjList* pair = newList();
+        push(&vm, OBJ_VAL(pair));
+        appendToList(pair, OBJ_VAL(entry->key));
+        appendToList(pair, entry->value);
+        appendToList(result, OBJ_VAL(pair));
+        pop(&vm);
+    }
+    return pop(&vm);
+}
+
+// Merges other into the receiver (overwriting existing keys) and
+// returns the receiver, so calls chain: d.update(a).update(b).
+static Value native_dict_update(int argCount, Value* args) {
+    if (argCount < 2 || !IS_DICTIONARY(args[0])) return NIL_VAL;
+    ObjDictionary* dict = AS_DICTIONARY(args[0]);
+    if (!IS_DICTIONARY(args[1])) return args[0];
+    ObjDictionary* other = AS_DICTIONARY(args[1]);
+    if (other == dict) return args[0];
+    for (int i = 0; i < other->items.capacity; i++) {
+        Entry* entry = &other->items.entries[i];
+        if (entry->key != NULL) {
+            tableSet(&dict->items, entry->key, entry->value);
+        }
+    }
+    return args[0];
+}
+
+static Value native_dict_pop(int argCount, Value* args) {
+    if (argCount < 2 || !IS_DICTIONARY(args[0])) return NIL_VAL;
+    Value fallback = argCount >= 3 ? args[2] : NIL_VAL;
+    if (!IS_STRING(args[1])) return fallback;
+    ObjDictionary* dict = AS_DICTIONARY(args[0]);
+    Value value;
+    if (!tableGet(&dict->items, AS_STRING(args[1]), &value)) return fallback;
+    tableDelete(&dict->items, AS_STRING(args[1]));
+    return value;
+}
+
+static Value native_dict_has(int argCount, Value* args) {
+    if (argCount < 2 || !IS_DICTIONARY(args[0]) || !IS_STRING(args[1])) {
+        return BOOL_VAL(false);
+    }
+    Value value;
+    ObjDictionary* dict = AS_DICTIONARY(args[0]);
+    return BOOL_VAL(tableGet(&dict->items, AS_STRING(args[1]), &value));
+}
+
+static Value native_dict_clear(int argCount, Value* args) {
+    if (argCount < 1 || !IS_DICTIONARY(args[0])) return NIL_VAL;
+    ObjDictionary* dict = AS_DICTIONARY(args[0]);
+    freeTable(&dict->items);
+    initTable(&dict->items);
+    return args[0];
 }
 
 static Value native_values(int argCount, Value* args) {
@@ -621,6 +693,11 @@ void registerStdLib(VM* pVM) {
       defineNative(pVM, "sorted", native_global_sorted); }
     defineNative(pVM, "values", native_values);
     defineNative(pVM, "$dict_get", native_dict_get);
+    defineNative(pVM, "$dict_items", native_dict_items);
+    defineNative(pVM, "$dict_update", native_dict_update);
+    defineNative(pVM, "$dict_pop", native_dict_pop);
+    defineNative(pVM, "$dict_has", native_dict_has);
+    defineNative(pVM, "$dict_clear", native_dict_clear);
     defineNative(pVM, "$for_items", native_for_items);
     defineNative(pVM, "list_push", native_push);
     defineNative(pVM, "push", native_push); 

@@ -1,0 +1,89 @@
+// Regression tests for dictionary receiver methods:
+//   d.keys() / d.values() / d.get(k, default)   (pre-existing)
+//   d.items()   [[key, value], ...] pairs (order unspecified)
+//   d.update(e) merge e into d (overwrites), returns d for chaining
+//   d.pop(k, default?)  remove and return value (default when absent)
+//   d.has(k)    membership test
+//   d.clear()   remove all entries, returns d
+
+func assertEq(actual, expected, message) {
+    if (actual == expected) {
+        print("PASS: " + message);
+    } else {
+        print("FAIL: " + message + " (got " + to_string(actual) + ", want " + to_string(expected) + ")");
+        exit(1);
+    }
+}
+
+func hasPair(items, k, v) {
+    for (p in items) {
+        if (p[0] == k and p[1] == v) { return true; }
+    }
+    return false;
+}
+
+let d = {};
+d["a"] = 1;
+d["b"] = 2;
+
+// items
+let its = d.items();
+assertEq(len(its), 2, "items length");
+assertEq(hasPair(its, "a", 1), true, "items contains a=1");
+assertEq(hasPair(its, "b", 2), true, "items contains b=2");
+let emptyDict = {};
+assertEq(len(emptyDict.items()), 0, "items of empty dict is empty");
+
+// has
+assertEq(d.has("a"), true, "has existing key");
+assertEq(d.has("zz"), false, "has missing key");
+assertEq(d.has(5), false, "has non-string key");
+
+// update merges and overwrites
+let e = {};
+e["b"] = 20;
+e["c"] = 3;
+let ret = d.update(e);
+assertEq(ret == d, true, "update returns the receiver");
+assertEq(d.get("a"), 1, "update keeps untouched key");
+assertEq(d.get("b"), 20, "update overwrites existing key");
+assertEq(d.get("c"), 3, "update adds new key");
+assertEq(len(d), 3, "len after update");
+
+// update ignored for non-dict argument; chaining works
+assertEq(d.update(5) == d, true, "update(non-dict) returns receiver");
+let f = {};
+f["d"] = 4;
+d.update(e).update(f);
+assertEq(d.get("d"), 4, "chained update merges second dict");
+assertEq(len(d), 4, "len after chained updates");
+
+// self-update is a no-op (and must not corrupt iteration)
+d.update(d);
+assertEq(len(d), 4, "self-update keeps contents");
+
+// pop
+assertEq(d.pop("a"), 1, "pop returns stored value");
+assertEq(d.has("a"), false, "pop removes the key");
+assertEq(len(d), 3, "len after pop");
+assertEq(d.pop("missing", 99), 99, "pop missing returns default");
+assertEq(d.pop("missing"), null, "pop missing without default is null");
+assertEq(d.pop(5, "fallback"), "fallback", "pop non-string key returns default");
+
+// clear
+assertEq(d.clear() == d, true, "clear returns the receiver");
+assertEq(len(d), 0, "clear empties the dict");
+assertEq(d.has("b"), false, "clear removes all keys");
+d["again"] = 7;
+assertEq(d.get("again"), 7, "dict usable after clear");
+
+// keys/values/get regressions
+let g = {};
+g["x"] = 10;
+g["y"] = 20;
+assertEq(len(g.keys()), 2, "keys length");
+assertEq(g.get("x"), 10, "get existing");
+assertEq(g.get("nope", -1), -1, "get missing with default");
+assertEq(sum(g.values()), 30, "values sum");
+
+print("All dictionary method tests passed.");

@@ -204,6 +204,16 @@ static bool tryBuiltinMethod(VM* pVM, Value receiver, ObjString* name, int argCo
     nativeName = "values";
   } else if (IS_DICTIONARY(receiver) && strcmp(m, "get") == 0) {
     nativeName = "$dict_get";
+  } else if (IS_DICTIONARY(receiver) && strcmp(m, "items") == 0) {
+    nativeName = "$dict_items";
+  } else if (IS_DICTIONARY(receiver) && strcmp(m, "update") == 0) {
+    nativeName = "$dict_update";
+  } else if (IS_DICTIONARY(receiver) && strcmp(m, "pop") == 0) {
+    nativeName = "$dict_pop";
+  } else if (IS_DICTIONARY(receiver) && strcmp(m, "has") == 0) {
+    nativeName = "$dict_has";
+  } else if (IS_DICTIONARY(receiver) && strcmp(m, "clear") == 0) {
+    nativeName = "$dict_clear";
   }
   if (!nativeName) return false;
 
