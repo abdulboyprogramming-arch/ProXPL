@@ -50,7 +50,7 @@ ProXPL is a statically-typed, general-purpose programming language. It combines 
 ProXPL source code is encoded in UTF-8.
 
 ### 3.1. Formatting
-The language is free-form. Whitespace (spaces, tabs, newlines) acts as a token separator but is otherwise ignored, except in string literals. Semicolons (`;`) are recommended to terminate statements but arguments may vary on strict enforcement in future versions (current grammar requires valid statement termination).
+The language is free-form. Whitespace (spaces, tabs, newlines) acts as a token separator but is otherwise ignored, except in string literals. `prox fmt` canonicalizes layout: re-indentation by brace depth, collapsed internal whitespace, and normalized operator spacing (`a + b`, `x += 5`; slices, optional chains, and unary operators stay tight). `prox fmt --check` exits 1 when any file would change, for CI gating. Semicolons (`;`) are recommended to terminate statements but arguments may vary on strict enforcement in future versions (current grammar requires valid statement termination).
 
 ### 3.2. Identifiers
 Identifiers name variables, types, functions, and other entities.
@@ -191,7 +191,7 @@ primary    ::= NUMBER | STRING | "true" | "false" | "null"
 
 **Default parameters.** Trailing parameters may declare defaults (`func greet(name, punct = "!")`); omitted arguments take the default, evaluated per call — only when omitted — and later defaults may reference earlier parameters. A required parameter after a defaulted one is a parse error. Calling with too few or too many arguments is a catchable runtime error.
 
-**Safe navigation and coalescing.** `recv?.name`, `recv?.[index]`, and `recv?.method(args)` evaluate to `null` when `recv` is `null`, without evaluating the access or the arguments; chained `?.` propagates `null` (so `a?.b?.c` is safe throughout). On a non-null receiver they behave exactly like `.`/`[]`/calls — a missing property on a non-null receiver is still an error. `a ?? b` evaluates to `a` when `a` is not `null` (which means `0`, `""`, and `false` pass through untouched), and to `b` otherwise; `b` is evaluated only when needed. `??` binds looser than `||` and tighter than the ternary conditional.
+**Safe navigation and coalescing.** `recv?.name`, `recv?.[index]`, `recv?.[start:end:step]`, and `recv?.method(args)` evaluate to `null` when `recv` is `null`, without evaluating the access, the slice bounds, or the arguments; chained `?.` propagates `null` (so `a?.b?.c` is safe throughout). On a non-null receiver they behave exactly like `.`/`[]`/calls — a missing property on a non-null receiver is still an error. `a ?? b` evaluates to `a` when `a` is not `null` (which means `0`, `""`, and `false` pass through untouched), and to `b` otherwise; `b` is evaluated only when needed. `??` binds looser than `||` and tighter than the ternary conditional.
 
 **String indexing.** `s[i]` yields the one-character string at position `i`, bounds- and type-checked with catchable errors. Strings are immutable: indexed assignment is not permitted.
 
