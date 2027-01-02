@@ -1,0 +1,50 @@
+// Regression tests for unary plus `+x`:
+// numeric identity with validation (desugars to $incdec(x, 0),
+// the ++/-- native): numbers pass through unchanged, anything
+// else is a catchable runtime error. Adjacent operators
+// (++, binary +, unary -) must keep their existing meaning.
+
+func assertEq(actual, expected, message) {
+    if (actual == expected) {
+        print("PASS: " + message);
+    } else {
+        print("FAIL: " + message + " (got " + to_string(actual) + ", want " + to_string(expected) + ")");
+        exit(1);
+    }
+}
+
+func attempt(f) {
+    try {
+        f();
+        return false;
+    } catch (e) {
+        return true;
+    }
+}
+
+assertEq(+5, 5, "unary plus on int literal");
+assertEq(+5.5, 5.5, "unary plus on float literal");
+assertEq(+0, 0, "unary plus on zero");
+let n = 7;
+assertEq(+n, 7, "unary plus on variable");
+assertEq(n, 7, "unary plus does not mutate");
+assertEq(-(+5), -5, "unary minus of unary plus");
+assertEq(+(3 + 4), 7, "unary plus on parenthesized expr");
+assertEq(3 + +4, 7, "binary plus followed by unary plus");
+assertEq(3 + ++n, 11, "binary plus followed by prefix ++");
+assertEq(n, 8, "prefix ++ still mutates");
+assertEq(+n + +n, 16, "unary plus twice in expression");
+
+// non-numbers are catchable errors, operand untouched
+assertEq(attempt(func() {return +"s"; }), true, "unary plus on string errors");
+assertEq(attempt(func() {return +true; }), true, "unary plus on bool errors");
+assertEq(attempt(func() {return +null; }), true, "unary plus on null errors");
+assertEq(attempt(func() {return +[1]; }), true, "unary plus on list errors");
+assertEq(attempt(func() {return +{"a": 1}; }), true, "unary plus on dict errors");
+assertEq(n, 8, "failed unary plus leaves variables intact");
+
+// unary plus binds tighter than binary minus / power-ish chains
+assertEq(10 - +3, 7, "binary minus then unary plus");
+assertEq(+2 * +3, 6, "unary plus on both factors");
+
+print("DONE test_unary_plus");

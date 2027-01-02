@@ -1,0 +1,108 @@
+// Regression tests for the spread operator `...`:
+//  * list literals: [...seq, expr, ...seq2] splices list/tensor/
+//    string elements in order; source is never mutated
+//  * dict literals: {...dict, "k": v} shallow-merges in order
+//    (later keys win)
+//  * calls: f(...seq, expr) expands the sequence as arguments
+//  * operands evaluate left-to-right, exactly once
+//  * invalid operands / arity / non-callable targets are
+//    catchable runtime errors
+//  * plain (non-spread) literals keep tensor/range/comprehension
+//    behavior intact
+// Method-call and `new` spread are not supported (parse error).
+
+func assertEq(actual, expected, message) {
+    if (actual == expected) {
+        print("PASS: " + message);
+    } else {
+        print("FAIL: " + message + " (got " + to_string(actual) + ", want " + to_string(expected) + ")");
+        exit(1);
+    }
+}
+
+func attempt(f) {
+    try {
+        f();
+        return false;
+    } catch (e) {
+        return true;
+    }
+}
+
+// ---- list spread ----
+let xs = [1, 2];
+assertEq(to_string([...xs, 3]), "[1, 2, 3]", "spread at head");
+assertEq(to_string([0, ...xs]), "[0, 1, 2]", "spread at tail");
+assertEq(to_string([...xs, ...xs]), "[1, 2, 1, 2]", "double spread");
+assertEq(to_string([1, ...[2, 3], 4, ...xs]), "[1, 2, 3, 4, 1, 2]", "mixed spread");
+assertEq(to_string(xs), "[1, 2]", "spread source not mutated");
+assertEq(to_string([..."ab"]), "[\"a\", \"b\"]", "string spread gives chars");
+assertEq(to_string([...[]]), "[]", "spread of empty list");
+assertEq(to_string([1, ...[], 2]), "[1, 2]", "empty spread in middle");
+let nested = [...[10, 20], ...[[30]]];
+assertEq(to_string(nested), "[10, 20, [30]]", "nested literal spread");
+let viaVar = [[1, 2], [3, 4]];
+assertEq(to_string([...viaVar]), "[[1, 2], [3, 4]]", "spread of list of lists (not tensor)");
+
+// ---- dict spread ----
+let d = {"a": 1, "b": 2};
+let d2 = {...d, "b": 99, "c": 3};
+assertEq(d2["a"], 1, "dict spread copies");
+assertEq(d2["b"], 99, "later pair wins over spread");
+assertEq(d2["c"], 3, "pair after spread added");
+assertEq(d["b"], 2, "dict source not mutated");
+let d3 = {"x": 0, ...d};
+assertEq(d3["x"], 0, "pair before spread kept");
+assertEq(d3["a"], 1, "spread after pair merged");
+let d4 = {...{...d}};
+assertEq(d4["b"], 2, "nested dict spread");
+let d5 = {...{}, "k": "v"};
+assertEq(d5["k"], "v", "spread of empty dict");
+
+// ---- call spread ----
+func sum3(a, b, c) {return a + b + c; }
+assertEq(sum3(...[1, 2, 3]), 6, "call spread all args");
+assertEq(sum3(1, ...[2, 3]), 6, "call spread tail");
+assertEq(sum3(...[1], 2, 3), 6, "call spread head");
+assertEq(sum3(1, 2, ...[3]), 6, "call spread last");
+func zero() {return 42; }
+assertEq(zero(...[]), 42, "call spread empty");
+assertEq(to_string(...["x"]), "x", "native function call spread");
+assertEq(len(...[[1, 2, 3]]), 3, "len via spread");
+
+// ---- evaluation order: left-to-right, once ----
+let order = [];
+func mark(v) {push(order, v); return v; }
+func f3(a, b, c) {return a + b + c; }
+let total = f3(mark(1), ...[mark(2), mark(3)]);
+assertEq(total, 6, "spread call result");
+assertEq(to_string(order), "[1, 2, 3]", "call spread evaluates left-to-right once");
+let lst = [mark(10), ...[mark(20)], mark(30)];
+assertEq(to_string(order), "[1, 2, 3, 10, 20, 30]", "list spread evaluates left-to-right once");
+let dd = {...{"a": mark(1)}, "b": mark(2)};
+assertEq(to_string(order), "[1, 2, 3, 10, 20, 30, 1, 2]", "dict spread evaluates left-to-right once");
+
+// ---- regressions: plain literals unchanged ----
+let r = [x for x in 1..4];
+assertEq(to_string(r), "[1, 2, 3]", "range 1..4 unaffected by ... token");
+let cc = [i * 2 for i in [1, 2, 3] if i > 1];
+assertEq(to_string(cc), "[4, 6]", "list comprehension unaffected");
+let tt = [[1.0, 2.0], [3.0, 4.0]];
+assertEq(tt[1][0], 3.0, "plain tensor literal still a tensor");
+let rows = [...tt];
+assertEq(to_string(rows), "[[1, 2], [3, 4]]", "tensor spread yields row tensors");
+let dcomp = {("k" + to_string(i)): i for i in [1, 2]};
+assertEq(dcomp["k2"], 2, "dict comprehension unaffected");
+
+// ---- errors are catchable ----
+assertEq(attempt(func() {let z = [...5]; return z; }), true, "spread number into list errors");
+assertEq(attempt(func() {let z = [...{"a": 1}]; return z; }), true, "spread dict into list errors");
+assertEq(attempt(func() {let z = {...[1, 2]}; return z; }), true, "spread list into dict errors");
+assertEq(attempt(func() {let z = {...42}; return z; }), true, "spread number into dict errors");
+assertEq(attempt(func() {return sum3(...[1]); }), true, "spread call arity mismatch errors");
+assertEq(attempt(func() {let g = 5; return g(...[1]); }), true, "spread call of non-callable errors");
+func thrower(v) {throw "inner-boom"; }
+assertEq(attempt(func() {return thrower(...[9]); }), true, "throw inside spread-called fn propagates");
+assertEq(2 + 2, 4, "vm healthy after spread errors");
+
+print("DONE test_spread");

@@ -62,6 +62,9 @@ void initVM(VM *pvm) {
     pvm->hadRuntimeError = false;
     pvm->exceptionUnwoundOuter = false;
     pvm->unwindResumes = 0;
+    pvm->defers = NULL;
+    pvm->deferCount = 0;
+    pvm->deferCap = 0;
     memset(&pvm->metrics, 0, sizeof(pvm->metrics));
     pvm->initString = copyString("init", 4);
     pvm->cliArgs = newList(); 
@@ -77,6 +80,10 @@ void freeVM(VM *pvm) {
       printf("-------------------------\n");
   }
 
+  free(pvm->defers);
+  pvm->defers = NULL;
+  pvm->deferCount = 0;
+  pvm->deferCap = 0;
   freeTable(&pvm->globals);
   freeTable(&pvm->strings);
   freeImporter(&pvm->importer);
@@ -430,6 +437,15 @@ static bool resolveContextualMethod(VM* pvm, ObjString* name, Value* result) {
     return false;
 }
 
+// Drop deferred calls belonging to frames that an exception is
+// unwinding past (their defers do not run - see SPEC defer notes).
+static void purgeDefersAbove(VM* pvm, int frameCount) {
+    while (pvm->deferCount > 0 &&
+           pvm->defers[pvm->deferCount - 1].frame >= frameCount) {
+        pvm->deferCount--;
+    }
+}
+
 static inline bool doubleToIntChecked(double d, int* out) {
     if (!isfinite(d) || d < (double)INT_MIN || d > (double)INT_MAX) return false;
     *out = (int)d;
@@ -560,6 +576,7 @@ static InterpretResult runExImpl(VM* pvm, int targetFrameCount) {
       // stale state leaks into later unrelated calls.
       LOAD_FRAME();
       pvm->hadRuntimeError = false;
+      purgeDefersAbove(pvm, pvm->frameCount);
       if (pvm->frameCount <= targetFrameCount) {
           // The handler is in a frame below the one this runEx
           // invocation drives (a synchronously-called closure's
@@ -2233,6 +2250,38 @@ static InterpretResult runExImpl(VM* pvm, int targetFrameCount) {
   }
   
   CASE_OP(OP_RETURN) {
+      // Run this frame's deferred calls (LIFO) before teardown.
+      // An error inside a deferred call unwinds like a callback
+      // error: propagate UNWOUND to the resuming handler.
+      while (pvm->deferCount > 0 &&
+             pvm->defers[pvm->deferCount - 1].frame == pvm->frameCount - 1) {
+          Value deferred = pvm->defers[--pvm->deferCount].closure;
+          Value ignored;
+          STORE_FRAME();
+          if (!vmCallSync(pvm, deferred, 0, NULL, &ignored)) {
+              // The deferred call raised. If it unwound to a handler
+              // in a frame this loop drives, consume the unwind
+              // signal (leaving it set would corrupt the handler's
+              // next native call) and resume at the handler.
+              if (pvm->exceptionUnwoundOuter &&
+                  pvm->frameCount > targetFrameCount) {
+                  pvm->exceptionUnwoundOuter = false;
+                  pvm->unwindResumes++;
+                  LOAD_FRAME();
+                  DISPATCH();
+              }
+              if (pvm->exceptionUnwoundOuter) {
+                  // Handler is below this loop's floor: propagate.
+                  return INTERPRET_UNWOUND;
+              }
+              // Uncaught error inside the deferred call; already
+              // reported by runtimeError.
+              pvm->stackTop = stackTop;
+              frame->ip = ip;
+              return INTERPRET_RUNTIME_ERROR;
+          }
+          LOAD_FRAME();
+      }
       Value result = *(--stackTop);
       if (pvm->openUpvalues != NULL) {
           closeUpvalues(pvm, frame->slots);

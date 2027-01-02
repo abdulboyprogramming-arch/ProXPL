@@ -1,0 +1,92 @@
+// Regression tests for the `defer` statement:
+//  * `defer expr;` and `defer { stmts }` run LIFO at frame exit
+//  * explicit `return` preserves its value; defers still run
+//  * captures are by reference (body evaluates at exit time)
+//  * defers of a frame unwound by an exception do NOT run
+//    (documented limitation, Go-like would differ)
+//  * an error thrown inside a deferred block unwinds to the
+//    nearest enclosing handler and execution continues sanely
+//  * defers work in native-callback frames (collections.map)
+
+func assertEq(actual, expected, message) {
+    if (actual == expected) {
+        print("PASS: " + message);
+    } else {
+        print("FAIL: " + message + " (got " + to_string(actual) + ", want " + to_string(expected) + ")");
+        exit(1);
+    }
+}
+
+let log = [];
+func note(s) {push(log, s); return 0; }
+
+// ---- LIFO order + return value preserved ----
+func f() {
+    defer note("a");
+    defer note("b");
+    note("body");
+    return 42;
+}
+assertEq(f(), 42, "return value preserved with defers");
+assertEq(to_string(log), "[\"body\", \"b\", \"a\"]", "defers run LIFO after body");
+
+// ---- block form + by-reference capture ----
+func g() {
+    let x = 1;
+    defer {note("x=" + to_string(x)); }
+    x = 99;
+    return 0;
+}
+g();
+assertEq(log[len(log) - 1], "x=99", "block defer sees later assignment (by reference)");
+
+// ---- loop defers accumulate and all run at function exit ----
+func h() {
+    defer note("outer");
+    let i = 0;
+    while (i < 3) {
+        let v = i;
+        defer note("iter" + to_string(i));
+        i = i + 1;
+    }
+    return 0;
+}
+let before = len(log);
+h();
+assertEq(to_string(log), "[\"body\", \"b\", \"a\", \"x=99\", \"iter3\", \"iter3\", \"iter3\", \"outer\"]",
+"loop defers all run at exit, LIFO, before outer defer");
+assertEq(len(log), before + 4, "exactly the loop defers plus outer ran");
+
+// ---- defers run after a caught exception inside the function ----
+func k() {
+    defer note("cleanup");
+    try {throw "inner"; } catch (e) {note("caught"); }
+    return 7;
+}
+assertEq(k(), 7, "function with internal catch returns normally");
+assertEq(log[len(log) - 1], "cleanup", "cleanup defer ran after caught throw");
+
+// ---- frame unwound by exception: defers discarded (documented) ----
+let log2 = [];
+func boom() {
+    defer {push(log2, "should-not-run"); }
+    throw "kaboom";
+}
+try {boom(); } catch (e) {push(log2, "outer"); }
+assertEq(to_string(log2), "[\"outer\"]", "unwound frame defers do not run");
+
+// ---- error inside a deferred block unwinds to outer handler ----
+func badDefer() {
+    defer {throw "defer-boom"; }
+    return 5;
+}
+let caught = "";
+try {badDefer(); } catch (e) {caught = e; }
+assertEq(caught, "defer-boom", "deferred throw reaches outer catch");
+assertEq(1 + 1, 2, "execution continues sanely after deferred error");
+
+// ---- top-level defer runs at script exit (registered last here) ----
+defer note("top-level");
+note("script-body");
+assertEq(log[len(log) - 1], "script-body", "top-level defer has not run yet mid-script");
+print("DONE test_defer");

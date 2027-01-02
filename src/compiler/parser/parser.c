@@ -27,6 +27,7 @@ static Stmt *varDecl(Parser *p);
 static Stmt *intentDecl(Parser *p);
 static Stmt *resolverDecl(Parser *p);
 static Stmt *resilientStmt(Parser *p);
+static Stmt *deferStatement(Parser *p);
 static Stmt *contextDecl(Parser *p); 
 static Stmt *layerDecl(Parser *p);
 static Stmt *actorDecl(Parser *p);
@@ -486,6 +487,7 @@ static bool isIdentLikeKeyword(PxTokenType type) {
     case TOKEN_CASE:
     case TOKEN_DEFAULT:
     case TOKEN_EXTENDS:
+    case TOKEN_DEFER:
       return true;
     default:
       return false;
@@ -1505,6 +1507,8 @@ static Stmt *statement(Parser *p) {
     return matchStmt(p);
   if (match(p, 1, TOKEN_RESILIENT))
     return resilientStmt(p);
+  if (match(p, 1, TOKEN_DEFER))
+    return deferStatement(p);
   if (match(p, 1, TOKEN_TRY))
     return tryStmt(p);
   if (match(p, 1, TOKEN_THROW))
@@ -1882,6 +1886,29 @@ static Stmt *resilientStmt(Parser *p) {
   Stmt *stmt = createResilientStmt(body, NULL, 0, recoveryBody, recoveryVar, keyword.line, 0);
   free(recoveryVar);
   return stmt;
+}
+
+
+// defer <expr>;  |  defer { <stmts> }
+// Desugars to $defer(func() { ... }) - the closure is registered
+// on the current frame and run (LIFO) when the frame returns.
+// The wrapped code evaluates at exit time, capturing variables
+// by reference (unlike Go, arguments are not snapshot).
+static Stmt *deferStatement(Parser *p) {
+  Token tok = previous(p);
+  StmtList *body = createStmtList();
+  if (match(p, 1, TOKEN_LEFT_BRACE)) {
+    body = block(p);
+  } else {
+    // A full statement (print(...) is statement-level here, and
+    // assignments/calls parse through the expression path).
+    appendStmt(body, statement(p));
+  }
+  Expr *lambda = createLambdaExpr(createStringList(), body, tok.line, 0);
+  ExprList *args = createExprList();
+  appendExpr(args, lambda);
+  Expr *call = createCallExpr(createVariableExpr("$defer", tok.line, 0), args, tok.line, 0);
+  return createExpressionStmt(call, tok.line, 0);
 }
 
 static Stmt *exprStmt(Parser *p) {
@@ -2344,6 +2371,134 @@ static Expr *factor(Parser *p) {
   return expr;
 }
 
+
+// --- Spread (`...`) desugaring -----------------------------------
+// `[...a, x, ...b]` compiles to nested internal calls:
+//   $list_extend($list_push($list_extend($list_new(), a), x), b)
+// `{...d, "k": v}` likewise with $dict_new/$dict_merge/$dict_set1,
+// and `f(...xs, y)` becomes `$call_spread(f, <list form>)`.
+// Evaluation stays left-to-right; each operand evaluates once.
+
+typedef struct {
+  Expr **items;
+  bool *spreads;
+  int count;
+  int capacity;
+} SpreadList;
+
+static void spreadListInit(SpreadList *l) {
+  l->items = NULL; l->spreads = NULL; l->count = 0; l->capacity = 0;
+}
+
+static void spreadListPush(SpreadList *l, Expr *e, bool spread) {
+  if (l->count == l->capacity) {
+    int nc = l->capacity > 0 ? l->capacity * 2 : 8;
+    l->items = (Expr **)realloc(l->items, sizeof(Expr *) * (size_t)nc);
+    l->spreads = (bool *)realloc(l->spreads, sizeof(bool) * (size_t)nc);
+    l->capacity = nc;
+  }
+  l->items[l->count] = e;
+  l->spreads[l->count] = spread;
+  l->count++;
+}
+
+static void spreadListFree(SpreadList *l) {
+  free(l->items); free(l->spreads);
+  l->items = NULL; l->spreads = NULL; l->count = 0; l->capacity = 0;
+}
+
+static bool spreadListAnySpread(const SpreadList *l) {
+  for (int i = 0; i < l->count; i++) if (l->spreads[i]) return true;
+  return false;
+}
+
+static Expr *buildInternalCall0(const char *name, int line) {
+  return createCallExpr(createVariableExpr(name, line, 0), createExprList(), line, 0);
+}
+
+static Expr *buildInternalCall2(const char *name, int line, Expr *a, Expr *b) {
+  ExprList *args = createExprList();
+  appendExpr(args, a);
+  appendExpr(args, b);
+  return createCallExpr(createVariableExpr(name, line, 0), args, line, 0);
+}
+
+static Expr *buildInternalCall3(const char *name, int line, Expr *a, Expr *b, Expr *c) {
+  ExprList *args = createExprList();
+  appendExpr(args, a);
+  appendExpr(args, b);
+  appendExpr(args, c);
+  return createCallExpr(createVariableExpr(name, line, 0), args, line, 0);
+}
+
+static Expr *buildSpreadListExpr(SpreadList *l, int line) {
+  Expr *acc = buildInternalCall0("$list_new", line);
+  for (int i = 0; i < l->count; i++) {
+    acc = buildInternalCall2(l->spreads[i] ? "$list_extend" : "$list_push",
+                             line, acc, l->items[i]);
+  }
+  return acc;
+}
+
+typedef struct {
+  Expr **keys;    // NULL when spread is true
+  Expr **values;  // pair value, or the spread operand
+  bool *spreads;
+  int count;
+  int capacity;
+} SpreadDict;
+
+static void spreadDictInit(SpreadDict *d) {
+  d->keys = NULL; d->values = NULL; d->spreads = NULL; d->count = 0; d->capacity = 0;
+}
+
+static void spreadDictPush(SpreadDict *d, Expr *key, Expr *value, bool spread) {
+  if (d->count == d->capacity) {
+    int nc = d->capacity > 0 ? d->capacity * 2 : 8;
+    d->keys = (Expr **)realloc(d->keys, sizeof(Expr *) * (size_t)nc);
+    d->values = (Expr **)realloc(d->values, sizeof(Expr *) * (size_t)nc);
+    d->spreads = (bool *)realloc(d->spreads, sizeof(bool) * (size_t)nc);
+    d->capacity = nc;
+  }
+  d->keys[d->count] = key;
+  d->values[d->count] = value;
+  d->spreads[d->count] = spread;
+  d->count++;
+}
+
+static void spreadDictFree(SpreadDict *d) {
+  free(d->keys); free(d->values); free(d->spreads);
+  d->keys = NULL; d->values = NULL; d->spreads = NULL; d->count = 0; d->capacity = 0;
+}
+
+static bool spreadDictAnySpread(const SpreadDict *d) {
+  for (int i = 0; i < d->count; i++) if (d->spreads[i]) return true;
+  return false;
+}
+
+static Expr *buildSpreadDictExpr(SpreadDict *d, int line) {
+  Expr *acc = buildInternalCall0("$dict_new", line);
+  for (int i = 0; i < d->count; i++) {
+    if (d->spreads[i]) {
+      acc = buildInternalCall2("$dict_merge", line, acc, d->values[i]);
+    } else {
+      acc = buildInternalCall3("$dict_set1", line, acc, d->keys[i], d->values[i]);
+    }
+  }
+  return acc;
+}
+
+static void parseSpreadDictEntry(Parser *p, SpreadDict *d) {
+  if (match(p, 1, TOKEN_DOT_DOT_DOT)) {
+    spreadDictPush(d, NULL, expression(p), true);
+  } else {
+    Expr *key = expression(p);
+    consume(p, TOKEN_COLON, "Expect ':'.");
+    Expr *value = expression(p);
+    spreadDictPush(d, key, value, false);
+  }
+}
+
 static Expr *unaryImpl(Parser *p, bool allowRange) {
   if (!enterDepth(p)) return createLiteralExpr(NULL_VAL, previous(p).line, 0);
   Expr *expr;
@@ -2357,6 +2512,15 @@ static Expr *unaryImpl(Parser *p, bool allowRange) {
       Token op = previous(p);
       Expr *right = unaryImpl(p, false);
       expr = createAwaitExpr(right, op.line, 0);
+  } else if (match(p, 1, TOKEN_PLUS)) {
+    // Unary plus: numeric identity with type validation, desugared
+    // to $incdec(x, 0) (the ++/-- native).
+    Token op = previous(p);
+    Expr *operand = unaryImpl(p, false);
+    ExprList *plusArgs = createExprList();
+    appendExpr(plusArgs, operand);
+    appendExpr(plusArgs, createLiteralExpr(NUMBER_VAL(0), op.line, 0));
+    expr = createCallExpr(createVariableExpr("$incdec", op.line, 0), plusArgs, op.line, 0);
   } else if (match(p, 2, TOKEN_PLUS_PLUS, TOKEN_MINUS_MINUS)) {
     Token op = previous(p);
     Expr *operand = call(p);
@@ -2399,14 +2563,25 @@ static Expr *call(Parser *p) {
 
   while (true) {
     if (match(p, 1, TOKEN_LEFT_PAREN)) {
-      ExprList *arguments = createExprList();
+      int callLine = previous(p).line;
+      SpreadList arguments;
+      spreadListInit(&arguments);
       if (!check(p, TOKEN_RIGHT_PAREN)) {
         do {
-          appendExpr(arguments, expression(p));
+          bool argSpread = match(p, 1, TOKEN_DOT_DOT_DOT);
+          spreadListPush(&arguments, expression(p), argSpread);
         } while (match(p, 1, TOKEN_COMMA));
       }
       consume(p, TOKEN_RIGHT_PAREN, "Expect ')'.");
-      expr = createCallExpr(expr, arguments, previous(p).line, 0);
+      if (spreadListAnySpread(&arguments)) {
+        Expr *argList = buildSpreadListExpr(&arguments, callLine);
+        expr = buildInternalCall2("$call_spread", callLine, expr, argList);
+      } else {
+        ExprList *plainArgs = createExprList();
+        for (int i = 0; i < arguments.count; i++) appendExpr(plainArgs, arguments.items[i]);
+        expr = createCallExpr(expr, plainArgs, previous(p).line, 0);
+      }
+      spreadListFree(&arguments);
     } else if (match(p, 1, TOKEN_DOT)) {
       // Allow keywords as property names (e.g. std.io.print)
       Token name;
@@ -3102,10 +3277,15 @@ static Expr *primary(Parser *p) {
 
   if (match(p, 1, TOKEN_LEFT_BRACKET)) {
     int startLine = previous(p).line;
-    ExprList *elements = createExprList();
+    SpreadList elems;
+    spreadListInit(&elems);
     if (!check(p, TOKEN_RIGHT_BRACKET)) {
+      bool firstSpread = match(p, 1, TOKEN_DOT_DOT_DOT);
       Expr *firstElement = expression(p);
       if (match(p, 1, TOKEN_FOR)) {
+        if (firstSpread) {
+          parserError(p, "Spread elements are not allowed in comprehensions.");
+        }
         int compLine = previous(p).line;
         Token varTok;
         if (check(p, TOKEN_IDENTIFIER)) {
@@ -3127,16 +3307,27 @@ static Expr *primary(Parser *p) {
         consume(p, TOKEN_RIGHT_BRACKET, "Expect ']' to close comprehension.");
         Expr *compExpr = buildListComprehension(firstElement, varName, iterable, condition, compLine);
         free(varName);
-        freeExprList(elements);
+        spreadListFree(&elems);
         return compExpr;
       }
-      appendExpr(elements, firstElement);
+      spreadListPush(&elems, firstElement, firstSpread);
       while (match(p, 1, TOKEN_COMMA)) {
-        appendExpr(elements, expression(p));
+        bool elemSpread = match(p, 1, TOKEN_DOT_DOT_DOT);
+        spreadListPush(&elems, expression(p), elemSpread);
       }
     }
     consume(p, TOKEN_RIGHT_BRACKET, "Expect ']'.");
     
+    if (spreadListAnySpread(&elems)) {
+      // Spread present: never a tensor literal; build via natives.
+      Expr *spreadExpr = buildSpreadListExpr(&elems, startLine);
+      spreadListFree(&elems);
+      return spreadExpr;
+    }
+    ExprList *elements = createExprList();
+    for (int i = 0; i < elems.count; i++) appendExpr(elements, elems.items[i]);
+    spreadListFree(&elems);
+
     // Check if this list is actually a tensor literal
     if (isTensorCandidate(elements)) {
         int dims[16];
@@ -3167,8 +3358,16 @@ static Expr *primary(Parser *p) {
   }
 
   if (match(p, 1, TOKEN_LEFT_BRACE)) {
-    DictPairList *pairs = createDictPairList();
+    int dictLine = previous(p).line;
+    SpreadDict entries;
+    spreadDictInit(&entries);
     if (!check(p, TOKEN_RIGHT_BRACE)) {
+      if (match(p, 1, TOKEN_DOT_DOT_DOT)) {
+        spreadDictPush(&entries, NULL, expression(p), true);
+        while (match(p, 1, TOKEN_COMMA)) {
+          parseSpreadDictEntry(p, &entries);
+        }
+      } else {
       Expr *firstKey = expression(p);
       consume(p, TOKEN_COLON, "Expect ':'.");
       Expr *firstValue = expression(p);
@@ -3194,18 +3393,26 @@ static Expr *primary(Parser *p) {
         consume(p, TOKEN_RIGHT_BRACE, "Expect '}' to close comprehension.");
         Expr *compExpr = buildDictComprehension(firstKey, firstValue, varName, iterable, condition, compLine);
         free(varName);
-        freeDictPairList(pairs);
+        spreadDictFree(&entries);
         return compExpr;
       }
-      appendDictPair(pairs, firstKey, firstValue);
+      spreadDictPush(&entries, firstKey, firstValue, false);
       while (match(p, 1, TOKEN_COMMA)) {
-        Expr *key = expression(p);
-        consume(p, TOKEN_COLON, "Expect ':'.");
-        Expr *value = expression(p);
-        appendDictPair(pairs, key, value);
+        parseSpreadDictEntry(p, &entries);
+      }
       }
     }
     consume(p, TOKEN_RIGHT_BRACE, "Expect '}'.");
+    if (spreadDictAnySpread(&entries)) {
+      Expr *spreadExpr = buildSpreadDictExpr(&entries, dictLine);
+      spreadDictFree(&entries);
+      return spreadExpr;
+    }
+    DictPairList *pairs = createDictPairList();
+    for (int i = 0; i < entries.count; i++) {
+      appendDictPair(pairs, entries.keys[i], entries.values[i]);
+    }
+    spreadDictFree(&entries);
     return createDictionaryExpr(pairs, previous(p).line, 0);
   }
 

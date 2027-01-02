@@ -277,6 +277,9 @@ static void markRoots(VM* pvm) {
     for (int i = 0; i < pvm->frameCount; i++) {
         markObject(pvm, (Obj*)pvm->frames[i].closure);
     }
+    for (int i = 0; i < pvm->deferCount; i++) {
+        markValue(pvm, pvm->defers[i].closure);
+    }
     for (ObjUpvalue* upvalue = pvm->openUpvalues; upvalue != NULL; upvalue = upvalue->next) {
         markObject(pvm, (Obj*)upvalue);
     }

@@ -767,8 +767,12 @@ Token scanToken(Scanner *scanner) {
   case ':':
     return makeToken(scanner, TOKEN_COLON);
   case '.':
-    return match(scanner, '.') ? makeToken(scanner, TOKEN_DOT_DOT)
-                               : makeToken(scanner, TOKEN_DOT);
+    if (match(scanner, '.')) {
+      if (match(scanner, '.'))
+        return makeToken(scanner, TOKEN_DOT_DOT_DOT);
+      return makeToken(scanner, TOKEN_DOT_DOT);
+    }
+    return makeToken(scanner, TOKEN_DOT);
   case '-':
     if (match(scanner, '-'))
       return makeToken(scanner, TOKEN_MINUS_MINUS);

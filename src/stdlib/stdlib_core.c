@@ -362,11 +362,162 @@ static Value native_dict_clear(int argCount, Value* args) {
 // any store happens, so a non-numeric target errors cleanly.
 static Value native_incdec(int argCount, Value* args) {
     if (argCount < 2 || !IS_NUMBER(args[0]) || !IS_NUMBER(args[1])) {
-        runtimeError(&vm, "Increment/decrement requires a number.");
+        runtimeError(&vm, "Unary/inc-dec operand must be a number.");
         return NIL_VAL;
     }
     return NUMBER_VAL(AS_NUMBER(args[0]) + AS_NUMBER(args[1]));
 }
+
+// $defer(fn) - registers a zero-arg closure to run when the
+// current frame returns (LIFO). See the defer statement.
+static Value native_defer(int argCount, Value* args) {
+    if (argCount < 1 || !IS_CLOSURE(args[0])) {
+        runtimeError(&vm, "defer requires a function.");
+        return NIL_VAL;
+    }
+    VM* pvm = &vm;
+    if (pvm->deferCount + 1 > pvm->deferCap) {
+        int newCap = pvm->deferCap > 0 ? pvm->deferCap * 2 : 16;
+        DeferEntry* grown = (DeferEntry*)realloc(pvm->defers, sizeof(DeferEntry) * (size_t)newCap);
+        if (grown == NULL) {
+            runtimeError(&vm, "Out of memory in defer.");
+            return NIL_VAL;
+        }
+        pvm->defers = grown;
+        pvm->deferCap = newCap;
+    }
+    pvm->defers[pvm->deferCount].frame = pvm->frameCount > 0 ? pvm->frameCount - 1 : 0;
+    pvm->defers[pvm->deferCount].closure = args[0];
+    pvm->deferCount++;
+    return NIL_VAL;
+}
+// --- Spread (`...`) desugar natives ------------------------------
+// The parser rewrites `[...a, x]`, `{...d, "k": v}` and `f(...xs)`
+// into nested calls to these helpers (see parser.c). Each returns
+// the accumulator so calls chain; evaluation order is preserved.
+
+static Value native_list_new(int argCount, Value* args) {
+    (void)argCount; (void)args;
+    return OBJ_VAL(newList());
+}
+
+static Value native_list_push_spread(int argCount, Value* args) {
+    if (argCount < 2 || !IS_LIST(args[0])) {
+        runtimeError(&vm, "Spread target must be a list.");
+        return NIL_VAL;
+    }
+    appendToList(AS_LIST(args[0]), args[1]);
+    return args[0];
+}
+
+static Value native_list_extend(int argCount, Value* args) {
+    if (argCount < 2 || !IS_LIST(args[0])) {
+        runtimeError(&vm, "Spread target must be a list.");
+        return NIL_VAL;
+    }
+    ObjList* list = AS_LIST(args[0]);
+    Value src = args[1];
+    if (IS_LIST(src)) {
+        ObjList* source = AS_LIST(src);
+        int n = source->count;
+        for (int i = 0; i < n; i++) {
+            // Re-read items each iteration: growth may realloc.
+            appendToList(list, source->items[i]);
+        }
+    } else if (IS_TENSOR(src)) {
+        ObjTensor* tensor = AS_TENSOR(src);
+        if (tensor->dimCount == 1) {
+            for (int i = 0; i < tensor->size; i++) {
+                appendToList(list, NUMBER_VAL(tensor->data[i]));
+            }
+        } else if (tensor->dimCount > 1) {
+            int subSize = 1;
+            for (int i = 1; i < tensor->dimCount; i++) subSize *= tensor->dims[i];
+            for (int i = 0; i < tensor->dims[0]; i++) {
+                ObjTensor* row = newTensor(tensor->dimCount - 1,
+                                           &tensor->dims[1],
+                                           &tensor->data[i * subSize]);
+                push(&vm, OBJ_VAL(row));
+                appendToList(list, OBJ_VAL(row));
+                pop(&vm);
+            }
+        }
+    } else if (IS_STRING(src)) {
+        ObjString* str = AS_STRING(src);
+        for (int i = 0; i < str->length; i++) {
+            ObjString* ch = copyString(&str->chars[i], 1);
+            push(&vm, OBJ_VAL(ch));
+            appendToList(list, OBJ_VAL(ch));
+            pop(&vm);
+        }
+    } else {
+        runtimeError(&vm, "Spread operand must be a list, tensor, or string.");
+        return NIL_VAL;
+    }
+    return args[0];
+}
+
+static Value native_dict_new(int argCount, Value* args) {
+    (void)argCount; (void)args;
+    return OBJ_VAL(newDictionary());
+}
+
+static Value native_dict_set1(int argCount, Value* args) {
+    if (argCount < 3 || !IS_DICTIONARY(args[0])) {
+        runtimeError(&vm, "Spread target must be a dictionary.");
+        return NIL_VAL;
+    }
+    if (!IS_STRING(args[1])) {
+        runtimeError(&vm, "Dictionary key must be a string.");
+        return NIL_VAL;
+    }
+    tableSet(&AS_DICTIONARY(args[0])->items, AS_STRING(args[1]), args[2]);
+    return args[0];
+}
+
+static Value native_dict_merge(int argCount, Value* args) {
+    if (argCount < 2 || !IS_DICTIONARY(args[0])) {
+        runtimeError(&vm, "Spread target must be a dictionary.");
+        return NIL_VAL;
+    }
+    if (!IS_DICTIONARY(args[1])) {
+        runtimeError(&vm, "Spread operand must be a dictionary.");
+        return NIL_VAL;
+    }
+    ObjDictionary* dict = AS_DICTIONARY(args[0]);
+    ObjDictionary* other = AS_DICTIONARY(args[1]);
+    for (int i = 0; i < other->items.capacity; i++) {
+        Entry* entry = &other->items.entries[i];
+        if (entry->key != NULL) {
+            tableSet(&dict->items, entry->key, entry->value);
+        }
+    }
+    return args[0];
+}
+
+// $call_spread(fn, argsList): call fn with the list's elements as
+// arguments. Errors inside fn unwind exactly like native-callback
+// calls (colletions callProxFn): vmCallSync reports failure with
+// exceptionUnwoundOuter set when a handler outside owns the error,
+// and the OP_CALL resume block continues there.
+static Value native_call_spread(int argCount, Value* args) {
+    if (argCount < 2 || !IS_LIST(args[1])) {
+        runtimeError(&vm, "Spread call requires a callable and an argument list.");
+        return NIL_VAL;
+    }
+    Value fn = args[0];
+    if (!IS_CLOSURE(fn) && !IS_NATIVE(fn) && !IS_FOREIGN(fn)) {
+        runtimeError(&vm, "Spread call target is not callable.");
+        return NIL_VAL;
+    }
+    ObjList* list = AS_LIST(args[1]);
+    Value result;
+    if (!vmCallSync(&vm, fn, list->count, list->items, &result)) {
+        return NIL_VAL;
+    }
+    return result;
+}
+
 
 // assert(cond[, message]) - catchable runtime error when cond is
 // falsey (only null and false are falsey, matching `if`).
@@ -751,6 +902,14 @@ void registerStdLib(VM* pVM) {
     defineNative(pVM, "pop", native_pop);   
     defineNative(pVM, "substr", native_substr);
     defineNative(pVM, "$incdec", native_incdec);
+    defineNative(pVM, "$defer", native_defer);
+    defineNative(pVM, "$list_new", native_list_new);
+    defineNative(pVM, "$list_push", native_list_push_spread);
+    defineNative(pVM, "$list_extend", native_list_extend);
+    defineNative(pVM, "$dict_new", native_dict_new);
+    defineNative(pVM, "$dict_set1", native_dict_set1);
+    defineNative(pVM, "$dict_merge", native_dict_merge);
+    defineNative(pVM, "$call_spread", native_call_spread);
     defineNative(pVM, "assert", native_assert);
     
     defineNative(pVM, "loadConfig", nativeLoadConfig);

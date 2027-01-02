@@ -26,9 +26,19 @@ typedef struct {
 
 // CallFrame is now defined in common.h
 
+// One deferred call (see the defer statement): a closure to run
+// when the owning frame returns, LIFO within the frame.
+typedef struct {
+  int frame;
+  Value closure;
+} DeferEntry;
+
 struct VM {
   CallFrame frames[FRAMES_MAX];
   int frameCount;
+  DeferEntry* defers;
+  int deferCount;
+  int deferCap;
 
   Value stack[STACK_MAX];
   Value* stackTop;
